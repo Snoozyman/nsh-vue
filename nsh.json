@@ -2,6 +2,7 @@
   "name": "nsh-vue",
   "version": "0.1.0",
   "nsh": ">=0.8",
-  "language": "vue",
-  "exports": { "nsh-vue": "runtime/index.ts" }
+  "exports": {
+    "nsh-vue": "runtime/index.ts"
+  }
 }

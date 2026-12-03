@@ -57,6 +57,8 @@ pub(crate) struct Script {
     pub props_type: Option<String>,
     /// The props' defaults, from `withDefaults(defineProps(), defaults)`.
     pub defaults: Option<String>,
+    /// Its models, from `defineModel<T>("name")`: the prop and `T`.
+    pub models: Vec<(String, Option<String>)>,
     /// The `nsh-vue` helpers the code calls.
     pub helpers: BTreeSet<&'static str>,
 }
@@ -146,6 +148,12 @@ impl Reader<'_> {
                     // `from "vue"` reads `nsh-vue`'s exports.
                     self.edits
                         .push((import.source.span, Some(format!("{RUNTIME:?}"))));
+                } else if let Some(stem) = source.strip_suffix(".vue")
+                    && source.starts_with('.')
+                {
+                    // `./Row.vue` is compiled to `./Row.tsx`, which NSH
+                    // resolves without the extension.
+                    self.edits.push((import.source.span, Some(format!("{stem:?}"))));
                 }
                 for specifier in import.specifiers.iter().flatten() {
                     let local = specifier.local().name.to_string();
@@ -297,6 +305,12 @@ impl Reader<'_> {
                             ),
                             None => ("modelValue".to_owned(), None),
                         };
+                        let model_type = call
+                            .type_arguments
+                            .as_ref()
+                            .and_then(|t| t.params.first())
+                            .map(|t| self.text(t.span()).to_owned());
+                        self.script.models.push((prop.clone(), model_type));
                         self.script.helpers.insert("__model");
                         let options = options.map_or(String::new(), |o| format!(", {o}"));
                         (format!("__model(__props, {prop:?}{options})"), Kind::Ref)

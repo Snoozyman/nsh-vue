@@ -22,10 +22,12 @@ fn panel() -> String {
 fn the_component_is_the_default_export() {
     let code = panel();
     assert!(code.contains(
-        "export default function Panel(__props: { title: string; tone?: Tone; items: string[] })"
+        "export default function Panel(__props: ({ title: string; tone?: Tone; items: string[] }) & { children?: any; header?: any; open?: boolean; [listener: `on${string}`]: ((...args: any[]) => void) | undefined })"
     ));
     // Imports and module code at the top; `vue` is nsh-vue.
     assert!(code.contains("import { computed, ref, watch, onMounted } from \"nsh-vue\";"));
+    // A `.vue` import reads the `.tsx` file it compiles to.
+    assert!(code.contains("import Field from \"./Field\";"));
     assert!(code.contains("export type Tone = \"info\" | \"warn\";"));
     let body = &code[code.find("export default").unwrap()..];
     assert!(!body.contains("import "));
@@ -79,7 +81,7 @@ fn models_and_events() {
         "modelValue={name.value} onUpdateModelValue={($event) => {\nname.value = $event\n}}"
     ));
     assert!(code.contains("open={open.value} onUpdateOpen="));
-    assert!(code.contains("onClose={($event) => {\nemit('close')\n}}"));
+    assert!(code.contains("onClose={() => {\nemit('close')\n}}"));
     assert!(code.contains("ref={(el) => (input.value = el)}"));
 }
 
@@ -90,7 +92,7 @@ fn slots() {
         "typeof __props.header === \"function\" ? __props.header({ title: __props.title }) : (__props.header ?? (<Text"
     ));
     assert!(code.contains("{__props.children}"));
-    assert!(code.contains("<Field label={({ text }) => (<Text>{text}</Text>)}>"));
+    assert!(code.contains("<Field label={({ text }: any) => (<Text>{text}</Text>)}>"));
 }
 
 #[test]

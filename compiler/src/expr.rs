@@ -98,6 +98,16 @@ const GLOBALS: &[&str] = &[
     "Promise",
 ];
 
+/// Whether `expr` names `$event` (as a whole word).
+fn uses_event(expr: &str) -> bool {
+    expr.match_indices("$event").any(|(at, _)| {
+        let after = expr[at + "$event".len()..].chars().next();
+        let before = expr[..at].chars().next_back();
+        !after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+            && !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '$')
+    })
+}
+
 /// Rewrites `expr`, which starts at `offset` of the `.vue` file.
 pub(crate) fn rewrite(
     expr: &str,
@@ -109,8 +119,12 @@ pub(crate) fn rewrite(
         return Err(Diagnostic::new(offset, "an empty expression"));
     }
     let statements = mode == Mode::Handler && !is_function_value(expr);
-    let (prefix, suffix) = if statements {
+    let (prefix, suffix) = if statements && uses_event(expr) {
         ("($event) => {\n", "\n}")
+    } else if statements {
+        // No `$event` parameter where it is not read, so the handler fits
+        // an event that passes none (`onPress: () => void`).
+        ("() => {\n", "\n}")
     } else {
         ("(", "\n)")
     };
@@ -306,10 +320,7 @@ mod tests {
             run("() => add(count)", Mode::Handler),
             "() => add(count.value)"
         );
-        assert_eq!(
-            run("count++", Mode::Handler),
-            "($event) => {\ncount.value++\n}"
-        );
+        assert_eq!(run("count++", Mode::Handler), "() => {\ncount.value++\n}");
         assert_eq!(
             run("count = $event.value", Mode::Handler),
             "($event) => {\ncount.value = $event.value\n}"

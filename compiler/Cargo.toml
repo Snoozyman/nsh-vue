@@ -1,0 +1,27 @@
+[package]
+name = "nsh-vue"
+description = "Vue single-file components for Native Shell (NSH) apps: compiles .vue files to NSH TSX, with <script setup>, ref and computed on NSH signals."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "Apache-2.0"
+keywords = ["nsh", "vue", "sfc", "compiler"]
+categories = ["gui", "compilers"]
+include = ["/Cargo.toml", "/src/**"]
+
+[lib]
+name = "nsh_vue"
+
+# Compiles an app's .vue files to .tsx files beside them.
+[[bin]]
+name = "nsh-vue"
+path = "src/main.rs"
+
+[dependencies]
+# The version NSH's bundler parses TSX with, so the two read code alike.
+oxc = { version = "=0.153.0", features = ["semantic", "ast_visit"] }
+oxc_sourcemap = "9"
+serde_json = "1"
+
+[profile.release]
+strip = true
