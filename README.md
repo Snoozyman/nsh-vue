@@ -15,6 +15,18 @@ nsh add nsh-vue
 
 `nsh build`, `nsh test` and `nsh check` work as they do for TSX.
 
+### Try it now
+
+Language nshm support is proposed in [longbridge/nsh#4208](https://github.com/longbridge/nsh/issues/4208) and lives on the [`nshm-languages`](https://github.com/Snoozyman/nsh/tree/nshm-languages) branch until it lands:
+
+```sh
+git clone -b nshm-languages https://github.com/Snoozyman/nsh
+cargo build --manifest-path nsh/Cargo.toml -p nsh-cli
+git clone https://github.com/Snoozyman/nsh-vue
+cd nsh-vue/examples/todos
+../../../nsh/target/debug/nsh test
+```
+
 ## A complete example
 
 `App.tsx` is the entry. It imports the component and mounts it:
