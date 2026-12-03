@@ -16,13 +16,15 @@ nsh-vue compiles each `.vue` file to a `.tsx` file beside it (`Counter.vue` → 
 - Never destructure `defineProps`: `const { title } = defineProps()` is an error. Write `const props = defineProps(...)` and read `props.title` where it is used. NSH components run once.
 - Refs are unwrapped in the template: `{{ count }}`, `@press="count++"`. Use `.value` only in the script.
 - `v-for` gives plain values in the template: `item.title`.
-- `@press` goes on a `Button` (from `nsh/base`). A `View` has no press event.
-- `v-model` on NSH controls (`Input`, `TextArea`, `Select`, `Slider`, ...) binds `value` with `onChange`. `Switch` and `Checkbox` bind `checked`. `Toggle` binds `pressed`. On a `.vue` component it binds `modelValue` with `onUpdateModelValue`.
+- `@press` goes on a `Button` (from `nsh/base`). A `View` has no press event, and `@click` on NSH's controls is an error.
+- Browser tags are errors that name the NSH element instead: `<div>` → `<View>`, `<p>` → `<Text>`, `<select>` → `<Select :items>`. Events carry NSH payloads (`e.value`, not `e.target.value`).
+- A `Checkbox` or `Radio` with a `value` and a `v-model` binds as in Vue (an array that holds the value; the picked value).
+- `v-model` on NSH controls (`Input`, `Select`, `Slider`, ...) binds `value` with `onChange`. `Switch`, `Checkbox` and `Radio` bind `checked`. `Toggle` binds `pressed`. On a `.vue` component it binds `modelValue` with `onUpdateModelValue`.
 - Colors are theme tokens (`bg-primary`, `text-foreground`, `rounded-(--radius)`), never hex.
 - `<style>` blocks are rejected. Use Tailwind `class` or `:style` objects.
 - Not supported: `provide`/`inject`, `nextTick`, `onUpdated`, Options API, `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`, `v-show`, `v-html`, `v-once`, `v-memo`, event modifiers (`.stop`, `.prevent`), destructuring in `v-for`.
 - Handlers take one event object. `@change="text = $event.value"`.
-- Verify with the same commands as TSX: `nsh check`, then `nsh build` (read its warnings), then `nsh test`. Run `nsh run` and look at the screen. Run `nsh-vue build` first: it reports unsupported syntax, unknown tags and writes to props as `file.vue:line:column`. `nsh check` then type-checks the compiled `.tsx`; its errors name `.tsx` lines, which follow the `.vue` file's order. Give `defineProps` a type argument so parents are checked.
+- Verify with the same commands as TSX: `nsh check`, then `nsh build` (read its warnings), then `nsh test`. Run `nsh run` and look at the screen. Run `nsh-vue build` first: it reports unsupported syntax, unknown tags and writes to props as `file.vue:line:column`. `nsh check` then type-checks the compiled `.tsx`; its errors name `.tsx` lines, which follow the `.vue` file's order. Give `defineProps` a type argument so parents are checked; a component without `lang="ts"` is not type-checked.
 
 ## Example
 

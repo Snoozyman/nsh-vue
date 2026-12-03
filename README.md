@@ -135,7 +135,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 ## Template
 
 - Refs are unwrapped: write `count`, not `count.value`. Props are reachable by name (`{{ title }}`) or as `props.title`. `$props` is the props object and `$emit(...)` emits.
-- `{{ expr }}` and text must be inside `<Text>`.
+- `{{ expr }}` and text must be inside `<Text>`. A value shows as Vue shows it: `true` and `false` as words, a list or an object as indented JSON, nothing for `null`.
 - Tags are PascalCase (`<View>`), or kebab or lowercase (`<my-row>`), which become `MyRow`. Multiple root nodes are allowed.
 - `:prop="expr"` binds a live prop. `prop="text"` passes a string. A bare attribute (`disabled`) is `true`. Kebab-case prop names are camelized (`:read-only` becomes `readOnly`). `v-bind="obj"` spreads an object.
 - `class="..."` takes static Tailwind classes. `:class` takes a string, array or object (`{ 'bg-primary': on }`) and merges with the static class.
@@ -147,10 +147,12 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 
   | Element | Binds | Listener |
   |---|---|---|
-  | `Input`, `TextArea`, `Select`, `Slider`, `NumberInput`, `DatePicker`, `Combobox` (from `nsh` or `nsh/*`) | `value` | `onChange` |
-  | `Switch`, `Checkbox` | `checked` | `onChange` |
+  | `Input`, `Select`, `Slider`, `NumberInput`, `DatePicker`, `Combobox` (from `nsh` or `nsh/*`) | `value` | `onChange` |
+  | `Switch`, `Checkbox`, `Radio` | `checked` | `onChange` |
   | `Toggle` | `pressed` | `onChange` |
   | A `.vue` component | `modelValue` | `onUpdateModelValue` |
+
+  A `Checkbox` with a `value` binds as in Vue: `<Checkbox value="Jack" v-model="names">` is checked while the array `names` holds `"Jack"`, and checking it adds it. A `Radio` with a `value` is checked while the model is that value, and picks it.
 
   `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
 - `v-text="expr"` sets the element's text child.
@@ -183,11 +185,32 @@ Exported by `nsh-vue`:
 - `v-show`, `v-html`, `v-once`, `v-memo` (errors)
 - Event modifiers (errors), destructuring in `v-for` (error), destructuring props (error), static `style="..."` strings (error)
 
+## Coming from Vue in the browser
+
+NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 14 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The six left out draw SVG, render HTML (`v-html`), animate with `<Transition>` or fetch from the network.
+
+| Browser | NSH |
+|---|---|
+| `<div>`, `<ul>`, `<li>`, `<table>`, `<form>` | `<View>` (`flex-row` for a row) |
+| `<p>`, `<span>`, `<h1>`, `<label>` | `<Text>` |
+| `<button @click>` | `<Button @press>` (`@click` on NSH's controls is an error) |
+| `<input>` | `<Input>`; `type="checkbox"`: `<Checkbox>`, `radio`: `<Radio>`, `range`: `<Slider>`, `number`: `<NumberInput>`, `date`: `<DatePicker>` |
+| `<select>` with `<option>`s | `<Select :items="[{ value, title }]">` |
+| `<progress :value="0.5">` | `<Progress :value="50">` (0 to 100) |
+| `<img>`, `<a>` | `<Image>`, `<Link>` |
+
+Other differences:
+
+- Events carry NSH's payload, not a DOM event: `e.target.value` is `e.value` (`e.text` for `@submit`).
+- There is no `alert`, `v-show`, `<Transition>` or double press.
+- A `.js` or `.ts` file that imports from `"vue"` (a store) needs `"resolve": { "alias": { "vue": "nsh-vue" } }` in `nsh.json`; `.vue` files are rewritten without it.
+- A component without `lang="ts"` is JavaScript, and `nsh check` skips it, as Vue does.
+
 ## Errors
 
 The compiler reports `file:line:column: message` for every unsupported construct. Nothing unsupported is dropped silently.
 
-`nsh check` type-checks the compiled `.tsx` files like the rest of the app: the script, the template's expressions, and the props a parent passes (`defineProps<T>()`'s `T`). Its errors name the line of the `.tsx` file, which follows the `.vue` file's order. Without a type argument (`defineProps(["title"])`), a component takes any props.
+`nsh check` type-checks the compiled `.tsx` of every `lang="ts"` component like the rest of the app: the script, the template's expressions, and the props a parent passes (`defineProps<T>()`'s `T`). Its errors name the line of the `.tsx` file, which follows the `.vue` file's order. Without a type argument (`defineProps(["title"])`), a component takes any props.
 
 A named slot is a prop of the same name, as it is in NSH: do not give a slot the name of a prop.
 

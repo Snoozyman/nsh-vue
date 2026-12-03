@@ -426,3 +426,43 @@ export function __list<T>(source: readonly T[] | Iterable<T> | number | null | u
   }
   return Array.from(source as Iterable<T>);
 }
+
+/**
+ * A `{{ }}` interpolation's text, as Vue's `toDisplayString` makes it:
+ * nothing for `null` and `undefined`, a list or a plain object as indented
+ * JSON (refs, maps and sets readable in it), anything else as `String` does.
+ */
+export function __str(value: unknown): string {
+  if (value == null) return "";
+  if (typeof value === "string") return value;
+  if (isRef(value)) return __str(value.value);
+  if (
+    Array.isArray(value) ||
+    value instanceof Map ||
+    value instanceof Set ||
+    (typeof value === "object" &&
+      (value.toString === Object.prototype.toString || typeof value.toString !== "function"))
+  ) {
+    return JSON.stringify(value, displayReplacer, 2);
+  }
+  return String(value);
+}
+
+function displayReplacer(_key: string, value: unknown): unknown {
+  if (isRef(value)) return value.value;
+  if (value instanceof Map) {
+    return { [`Map(${value.size})`]: Object.fromEntries([...value.entries()].map(([k, v]) => [`${String(k)} =>`, v])) };
+  }
+  if (value instanceof Set) return { [`Set(${value.size})`]: [...value.values()] };
+  if (typeof value === "symbol") return String(value);
+  return value;
+}
+
+/**
+ * Runs a component's setup and template untracked, as Vue runs `setup()`:
+ * the bindings the template makes track their own reads, but nothing the
+ * setup reads ties the component to whatever binding called it.
+ */
+export function __setup<T>(fn: () => T): T {
+  return untracked(fn);
+}

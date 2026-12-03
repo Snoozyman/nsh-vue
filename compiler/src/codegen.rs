@@ -130,6 +130,9 @@ pub(crate) fn generate(
             )]);
         }
     }
+    // A component renders itself by its file's name, as in Vue (a tree's
+    // item): the tag names the function this module declares.
+    bindings.entry(name.to_owned()).or_insert(Kind::Plain);
     let nodes = match &sfc.template {
         Some(t) => template::parse(source, t.start, t.end)?,
         None => Vec::new(),
@@ -154,6 +157,19 @@ pub(crate) fn generate(
     let mut out = Out::default();
     out.push(crate::HEADER);
     out.push("\n");
+    // A JavaScript component (no `lang="ts"`) is not type-checked, as in
+    // Vue: its compiled TSX would fail strict checks it was never written for.
+    let typescript = [&sfc.script_setup, &sfc.script]
+        .into_iter()
+        .flatten()
+        .any(|b| {
+            b.attrs
+                .iter()
+                .any(|a| a.name == "lang" && matches!(a.value.as_deref(), Some("ts" | "tsx")))
+        });
+    if !typescript {
+        out.push("// @ts-nocheck: a JavaScript component\n");
+    }
     for (at, text) in &setup.hoisted {
         out.piece(*at, text);
         out.push("\n");
@@ -167,6 +183,10 @@ pub(crate) fn generate(
     if g.emits {
         g.helpers.insert("__emits");
     }
+    // Setup runs untracked, as Vue's does: what it reads is read once, so a
+    // parent that calls the component inside a binding (`{Counter}`) does not
+    // make it again when that changes.
+    g.helpers.insert("__setup");
     if !g.helpers.is_empty() {
         let list: Vec<&str> = g.helpers.iter().copied().collect();
         out.push(&format!(
@@ -179,6 +199,7 @@ pub(crate) fn generate(
         "\nexport default function {name}(__props: {}) {{\n",
         props_signature(setup.props_type.as_deref(), &setup.models, &g.slots)
     ));
+    out.push("return __setup(() => {\n");
     if let Some(defaults) = &setup.defaults {
         out.push(&format!("__props = __defaults(__props, {defaults});\n"));
     }
@@ -190,7 +211,7 @@ pub(crate) fn generate(
     }
     out.push("\n  return (\n");
     out.append(template);
-    out.push("\n  );\n}\n");
+    out.push("\n  );\n});\n}\n");
 
     let map = source_map(source, filename, &out);
     Ok(Compiled {
@@ -330,8 +351,11 @@ impl Gen {
             }
             Unit::Node(Node::Interpolation { expr, offset }) => {
                 if let Some(code) = self.scope_rewrite(expr, *offset, Mode::Value) {
+                    // Shown as Vue shows it: `true`, a list or an object as JSON,
+                    // nothing for null.
+                    self.helpers.insert("__str");
                     self.out.mark(*offset);
-                    self.out.push(&format!("{{{code}}}"));
+                    self.out.push(&format!("{{__str({code})}}"));
                 }
             }
         }
@@ -465,13 +489,20 @@ impl Gen {
         let tag = pascal(&e.tag);
         let root = tag.split('.').next().unwrap_or_default();
         if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each") {
-            self.error(
-                e.offset + 1,
-                format!(
+            let message = match html_element(
+                &e.tag,
+                e.attr("type").and_then(|a| a.value.as_deref()),
+            ) {
+                Some(instead) => format!(
+                    "<{}> is a browser element, which NSH does not have: {instead}",
+                    e.tag
+                ),
+                None => format!(
                     "<{}> is not imported: import {root} in <script setup> (View and Text come from \"nsh\", controls from \"nsh/base\", components from their .vue files)",
                     e.tag
                 ),
-            );
+            };
+            self.error(e.offset + 1, message);
             return;
         }
         let nsh_control = self
@@ -484,8 +515,26 @@ impl Gen {
         let mut dynamic_class: Option<String> = None;
         let mut text_child: Option<String> = None;
         let mut slot_params: Option<(&template::Attr, Option<&str>)> = None;
+        // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
+        // checkbox, whether an array holds the value; a radio, whether the
+        // model is it. Its `value` is then the model's, not a prop.
+        let choice = if nsh_control
+            && matches!(tag.as_str(), "Checkbox" | "Radio")
+            && e.attrs
+                .iter()
+                .any(|a| matches!(a.split(), Some(("model", None, _))))
+        {
+            e.attrs.iter().find_map(|a| match (a.split(), &a.value) {
+                (None, Some(v)) if a.name == "value" => Some(json(v)),
+                (Some(("bind", Some("value"), _)), Some(v)) => Some(format!("({v})")),
+                _ => None,
+            })
+        } else {
+            None
+        };
         for attr in &e.attrs {
             match attr.split() {
+                _ if choice.is_some() && matches!(attr.name.as_str(), "value" | ":value" | "v-bind:value") => {}
                 None => match attr.name.as_str() {
                     "class" => static_class = attr.value.clone(),
                     "style" => self.error(
@@ -542,6 +591,13 @@ impl Gen {
                         );
                         continue;
                     }
+                    if event == "click" && nsh_control {
+                        self.error(
+                            attr.name_offset,
+                            "NSH's controls are pressed, not clicked: write @press",
+                        );
+                        continue;
+                    }
                     if let Some(handler) = self.attr_expr(attr, Mode::Handler) {
                         self.out
                             .push(&format!(" {}={{{handler}}}", handler_name(event)));
@@ -550,7 +606,7 @@ impl Gen {
                 Some(("on", None, _)) => {
                     self.error(attr.name_offset, "`v-on` with an object is not supported: name each event")
                 }
-                Some(("model", arg, modifiers)) => self.model(attr, arg, &modifiers, &tag, nsh_control),
+                Some(("model", arg, modifiers)) => self.model(attr, arg, &modifiers, &tag, nsh_control, choice.as_deref()),
                 Some(("slot", arg, _)) => slot_params = Some((attr, arg)),
                 Some(("text", None, _)) => text_child = self.attr_expr(attr, Mode::Value),
                 Some((kind @ ("show" | "html" | "once" | "memo" | "pre" | "cloak"), _, _)) => {
@@ -751,14 +807,40 @@ impl Gen {
         modifiers: &[&str],
         tag: &str,
         nsh_control: bool,
+        choice: Option<&str>,
     ) {
         let Some(target) = attr.value.as_deref() else {
             return self.error(attr.name_offset, "v-model names what it binds");
         };
+        if let Some(c) = choice {
+            let (value, assign) = if tag == "Checkbox" {
+                (
+                    format!("{target}.includes({c})"),
+                    format!(
+                        "{target} = $event.checked ? ({target}.includes({c}) ? {target} : [...{target}, {c}]) : {target}.filter((__v: unknown) => __v !== {c})"
+                    ),
+                )
+            } else {
+                (
+                    format!("{target} === {c}"),
+                    format!("if ($event.checked) {target} = {c}"),
+                )
+            };
+            let Some(value) = self.scope_rewrite(&value, attr.value_offset, Mode::Value) else {
+                return;
+            };
+            let Some(handler) = self.scope_rewrite(&assign, attr.value_offset, Mode::Handler)
+            else {
+                return;
+            };
+            self.out
+                .push(&format!(" checked={{{value}}} onChange={{{handler}}}"));
+            return;
+        }
         let (prop, event, payload) = if nsh_control {
             let prop = arg.map(str::to_owned).unwrap_or_else(|| {
                 match tag {
-                    "Switch" | "Checkbox" => "checked",
+                    "Switch" | "Checkbox" | "Radio" => "checked",
                     "Toggle" => "pressed",
                     _ => "value",
                 }
@@ -953,6 +1035,44 @@ fn source_map(source: &str, filename: &str, out: &Out) -> String {
         builder.add_token(line, column, src_line, src_column, Some(id), None);
     }
     builder.into_sourcemap().to_json_string()
+}
+
+/// What NSH has instead of the HTML element `tag` (an `<input>` of `type`),
+/// for a Vue template written for the browser. `None`: not an HTML element.
+fn html_element(tag: &str, input_type: Option<&str>) -> Option<&'static str> {
+    Some(match tag {
+        "div" | "section" | "article" | "aside" | "header" | "footer" | "main" | "nav" | "form"
+        | "ul" | "ol" | "li" | "table" | "thead" | "tbody" | "tr" | "td" | "th" | "fieldset" => {
+            "use <View> (from \"nsh\"), with the text inside a <Text>"
+        }
+        "p" | "span" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "label" | "strong" | "b"
+        | "em" | "i" | "small" | "code" | "pre" | "blockquote" | "legend" => {
+            "use <Text> (from \"nsh\"); style it with classes such as `text-2xl font-semibold`"
+        }
+        "a" => "use <Link> (from \"nsh/base\"), or a <Button> for an action",
+        "button" => "use <Button> (from \"nsh/base\"), whose event is @press",
+        "textarea" => "use <Input multiline> (from \"nsh/base\")",
+        "select" | "option" | "optgroup" => {
+            "use <Select> (from \"nsh/base\"), which takes its options as :items=\"[{ value, title }]\""
+        }
+        "img" => "use <Image> (from \"nsh\")",
+        "progress" | "meter" => "use <Progress> (from \"nsh/base\")",
+        "br" | "hr" => {
+            "lay out with <View> and gap or margin classes; a rule is a <View class=\"h-px bg-border\" />"
+        }
+        "input" => match input_type.unwrap_or("text") {
+            "checkbox" => "use <Checkbox> (from \"nsh/base\")",
+            "radio" => "use <RadioGroup> and <Radio> (from \"nsh/base\")",
+            "range" => "use <Slider> (from \"nsh/base\")",
+            "number" => "use <NumberInput> (from \"nsh/base\")",
+            "date" | "datetime-local" | "time" => "use <DatePicker> (from \"nsh/base\")",
+            _ => "use <Input> (from \"nsh/base\")",
+        },
+        "svg" | "g" | "path" | "circle" | "rect" | "line" | "polygon" | "polyline" => {
+            "draw with <Canvas> (from \"nsh\")"
+        }
+        _ => return None,
+    })
 }
 
 /// Whether `text` has one of `chars` outside brackets and strings.

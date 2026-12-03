@@ -96,7 +96,7 @@ pub(crate) fn parse(source: &str, start: usize, end: usize) -> Result<Vec<Node>,
         end,
     };
     let nodes = p.children(None).map_err(|e| vec![e])?;
-    Ok(condense(nodes))
+    Ok(condense(nodes, false))
 }
 
 struct Parser<'a> {
@@ -127,12 +127,12 @@ impl Parser<'_> {
         while self.pos < self.end {
             let rest = self.rest();
             if rest.starts_with("<!--") {
-                flush(&mut text, text_start, &mut nodes);
+                // A comment is dropped and the text around it stays one run, so
+                // the whitespace between two elements is still dropped as a whole.
                 let close = rest
                     .find("-->")
                     .ok_or_else(|| Diagnostic::new(self.pos, "this comment is not closed"))?;
                 self.pos += close + 3;
-                text_start = self.pos;
             } else if rest.starts_with("</") {
                 flush(&mut text, text_start, &mut nodes);
                 let name_end = rest
@@ -197,7 +197,9 @@ impl Parser<'_> {
         let tag = rest[1..1 + name_len].to_owned();
         let (attrs, after, self_closing) = parse_attrs(self.source, offset + 1 + name_len)?;
         self.pos = after;
-        let children = if self_closing {
+        // HTML's void elements (`<input>`, `<br>`) end at their `>`, as Vue
+        // reads them, so the codegen can name what NSH has instead.
+        let children = if self_closing || VOID_ELEMENTS.contains(&tag.as_str()) {
             Vec::new()
         } else {
             self.children(Some((&tag, offset)))?
@@ -210,6 +212,12 @@ impl Parser<'_> {
         })
     }
 }
+
+/// HTML's elements that have no content and no end tag.
+const VOID_ELEMENTS: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
+    "wbr",
+];
 
 /// The attributes of a tag whose name ends at `pos`: them, the offset past
 /// its `>`, and whether it is self-closing (`/>`).
@@ -336,7 +344,10 @@ fn decode(text: &str) -> String {
 /// Vue's whitespace condensing: whitespace-only text goes at the start and
 /// end of an element and between elements when it holds a line break, else
 /// it is one space; other text has its runs of whitespace made one space.
-fn condense(nodes: Vec<Node>) -> Vec<Node> {
+/// `in_text`: the nodes are a `<Text>`'s, where a space between two elements
+/// is text (`<Text>a <Text>b</Text></Text>`); elsewhere NSH lays children out
+/// in a stack, and whitespace between them is nothing.
+fn condense(nodes: Vec<Node>, in_text: bool) -> Vec<Node> {
     let count = nodes.len();
     let kinds: Vec<bool> = nodes
         .iter()
@@ -355,7 +366,7 @@ fn condense(nodes: Vec<Node>) -> Vec<Node> {
                         && i + 1 < count
                         && kinds[i + 1]
                         && text.contains('\n');
-                    if first || last || between_elements {
+                    if first || last || between_elements || !in_text {
                         continue;
                     }
                     out.push(Node::Text {
@@ -379,11 +390,16 @@ fn condense(nodes: Vec<Node>) -> Vec<Node> {
                     if space {
                         condensed.push(' ');
                     }
-                    // Text at the edges of its element loses that edge's space.
-                    if i == 0 {
+                    // Text at the edges of its element loses that edge's space when
+                    // it is a line break (formatting); a space on the tag's line is
+                    // the author's (`<Text> [{{ n }}]</Text>`).
+                    let lead = &text[..text.len() - text.trim_start().len()];
+                    let trail = &text[text.trim_end().len()..];
+                    if i == 0 && (lead.contains('\n') || count == 1 && trail.contains('\n')) {
                         condensed = condensed.trim_start().to_owned();
                     }
-                    if i + 1 == count {
+                    if i + 1 == count && (trail.contains('\n') || count == 1 && lead.contains('\n'))
+                    {
                         condensed = condensed.trim_end().to_owned();
                     }
                     out.push(Node::Text {
@@ -393,7 +409,8 @@ fn condense(nodes: Vec<Node>) -> Vec<Node> {
                 }
             }
             Node::Element(mut e) => {
-                e.children = condense(e.children);
+                let text = e.tag == "Text";
+                e.children = condense(e.children, text);
                 out.push(Node::Element(e));
             }
             other => out.push(other),

@@ -1,0 +1,16 @@
+{
+  "name": "vue-docs examples",
+  "id": "com.example.nshvuedocs",
+  "version": "1.0.0",
+  "build": 1,
+  "dependencies": {
+    "nsh-vue": {
+      "path": "../.."
+    }
+  },
+  "resolve": {
+    "alias": {
+      "vue": "nsh-vue"
+    }
+  }
+}

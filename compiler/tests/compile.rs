@@ -47,9 +47,9 @@ fn template_names() {
     let code = panel();
     // Refs read `.value`; props through the props object; a composable's
     // result may be a ref.
-    assert!(code.contains("Careful, {name.value}"));
-    assert!(code.contains("{__props.title}"));
-    assert!(code.contains("{__unref(now).toLocaleTimeString()}"));
+    assert!(code.contains("Careful, {__str(name.value)}"));
+    assert!(code.contains("{__str(__props.title)}"));
+    assert!(code.contains("{__str(__unref(now).toLocaleTimeString())}"));
     assert!(code.contains(
         "class={__class(\"gap-2\", { 'bg-muted': loud.value, 'opacity-50': !open.value })}"
     ));
@@ -62,7 +62,7 @@ fn control_flow() {
         "<If when={level.value > 1} else={<If when={name.value} else={<Text class=\"text-muted-foreground\">Who are you?</Text>}>"
     ));
     assert!(code.contains("<Each of={__list(__props.items)} key={(item) => item}>{(item, i) => ("));
-    assert!(code.contains("{i() + 1}. {item()}"));
+    assert!(code.contains("{__str(i() + 1)}. {__str(item())}"));
     assert!(code.contains("{\" & welcome\"}"));
 }
 
@@ -92,7 +92,7 @@ fn slots() {
         "typeof __props.header === \"function\" ? __props.header({ title: __props.title }) : (__props.header ?? (<Text"
     ));
     assert!(code.contains("{__props.children}"));
-    assert!(code.contains("<Field label={({ text }: any) => (<Text>{text}</Text>)}>"));
+    assert!(code.contains("<Field label={({ text }: any) => (<Text>{__str(text)}</Text>)}>"));
 }
 
 #[test]
@@ -101,7 +101,10 @@ fn text_next_to_an_interpolation_keeps_its_space() {
         "Left.vue",
         "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(1)\n</script>\n<template>\n  <Text>\n    {{ n }}\n    left\n  </Text>\n</template>",
     );
-    assert!(code.contains("<Text>{n.value} left</Text>"), "{code}");
+    assert!(
+        code.contains("<Text>{__str(n.value)} left</Text>"),
+        "{code}"
+    );
 }
 
 #[test]
@@ -171,4 +174,67 @@ fn errors_name_the_line_and_column() {
         errors.starts_with("Bad.vue:5:9: v-html is not supported"),
         "{errors}"
     );
+}
+
+#[test]
+fn a_comment_between_elements_leaves_no_text() {
+    let code = compile(
+        "Note.vue",
+        "<script setup>\nimport { View } from 'nsh'\n</script>\n<template>\n  <View />\n  <!-- a note -->\n  <View />\n</template>",
+    );
+    assert!(!code.contains("<View />  <View />"), "{code}");
+}
+
+#[test]
+fn html_elements_name_what_nsh_has_instead() {
+    let errors = refuse("<template><div><input type=\"checkbox\"></div></template>");
+    assert!(
+        errors.contains("<div> is a browser element, which NSH does not have: use <View>"),
+        "{errors}"
+    );
+    let errors = refuse(
+        "<script setup>import { Button } from 'nsh/base'</script><template><Button @click=\"f\" /></template>",
+    );
+    assert!(errors.contains("write @press"), "{errors}");
+}
+
+#[test]
+fn checkbox_and_radio_values_bind_as_in_vue() {
+    let code = compile(
+        "Pick.vue",
+        "<script setup lang=\"ts\">\nimport { Checkbox, Radio } from 'nsh/base'\nimport { ref } from 'vue'\nconst names = ref<string[]>([])\nconst picked = ref('')\n</script>\n<template>\n  <Checkbox value=\"Jack\" v-model=\"names\" />\n  <Radio value=\"One\" v-model=\"picked\" />\n</template>",
+    );
+    assert!(
+        code.contains("<Checkbox checked={names.value.includes(\"Jack\")}"),
+        "{code}"
+    );
+    assert!(
+        code.contains("<Radio checked={picked.value === \"One\"}"),
+        "{code}"
+    );
+    assert!(!code.contains("@ts-nocheck"), "{code}");
+}
+
+#[test]
+fn a_javascript_component_is_not_type_checked() {
+    let code = compile(
+        "Plain.vue",
+        "<script setup>\nconst a = 1\n</script>\n<template></template>",
+    );
+    assert!(code.contains("// @ts-nocheck"), "{code}");
+}
+
+#[test]
+fn a_component_renders_itself_by_its_name() {
+    let code = compile(
+        "TreeItem.vue",
+        "<script setup>\nimport { View } from 'nsh'\nconst props = defineProps({ model: Object })\n</script>\n<template><View><TreeItem v-for=\"m in model.children\" :model=\"m\" /></View></template>",
+    );
+    assert!(code.contains("<TreeItem model={m()}"), "{code}");
+}
+
+#[test]
+fn void_elements_need_no_end_tag() {
+    let errors = refuse("<template><input></template>");
+    assert!(errors.contains("<input> is a browser element"), "{errors}");
 }
