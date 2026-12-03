@@ -1,0 +1,328 @@
+//! The template's expressions, rewritten to read what their names are.
+//!
+//! An expression is parsed and its free names (the ones it does not
+//! declare, such as an arrow function's parameters) are rewritten by what
+//! they name: a ref of the script is read as `name.value`, a name that may
+//! be a ref as `__unref(name)`, a `v-for` item as `item()` (NSH's `Each`
+//! hands rows accessors), a prop as `__props.name`. JavaScript's globals
+//! stay. Everything else of the expression is kept as written.
+
+use std::collections::{BTreeSet, HashMap};
+
+use oxc::{
+    allocator::Allocator,
+    ast::{AstKind, ast::Statement},
+    parser::Parser,
+    semantic::SemanticBuilder,
+    span::{GetSpan, SourceType},
+};
+
+use crate::{Diagnostic, script::Kind};
+
+/// A name the template itself declares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Local {
+    /// A `v-for` item or index: an NSH accessor, read as `name()`.
+    Accessor,
+    /// A scoped slot's parameter, or a `v-for` item in its `:key`: as it is.
+    Plain,
+}
+
+/// What the names of an expression can be.
+pub(crate) struct Scope<'a> {
+    pub bindings: &'a HashMap<String, Kind>,
+    /// The template's own names, innermost last.
+    pub locals: &'a [(String, Local)],
+}
+
+impl Scope<'_> {
+    fn local(&self, name: &str) -> Option<Local> {
+        self.locals
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, l)| *l)
+    }
+}
+
+/// An expression rewritten.
+#[derive(Debug, Default)]
+pub(crate) struct Rewritten {
+    pub code: String,
+    /// The `nsh-vue` helpers it calls.
+    pub helpers: BTreeSet<&'static str>,
+    /// It calls `$emit`.
+    pub emits: bool,
+}
+
+/// What an expression is used for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// A value (`:title`, `{{ }}`, `v-if`).
+    Value,
+    /// An event handler (`@press`): a function (`add`, `() => add(1)`,
+    /// `store.add`) is the handler; statements (`count++`) become one that
+    /// takes the event as `$event`.
+    Handler,
+}
+
+/// The globals a template may read, as in Vue's templates (and `console`).
+const GLOBALS: &[&str] = &[
+    "Infinity",
+    "undefined",
+    "NaN",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "decodeURI",
+    "decodeURIComponent",
+    "encodeURI",
+    "encodeURIComponent",
+    "Math",
+    "Number",
+    "Date",
+    "Array",
+    "Object",
+    "Boolean",
+    "String",
+    "RegExp",
+    "Map",
+    "Set",
+    "JSON",
+    "Intl",
+    "BigInt",
+    "console",
+    "Error",
+    "Symbol",
+    "Promise",
+];
+
+/// Rewrites `expr`, which starts at `offset` of the `.vue` file.
+pub(crate) fn rewrite(
+    expr: &str,
+    offset: usize,
+    scope: &Scope,
+    mode: Mode,
+) -> Result<Rewritten, Diagnostic> {
+    if expr.trim().is_empty() {
+        return Err(Diagnostic::new(offset, "an empty expression"));
+    }
+    let statements = mode == Mode::Handler && !is_function_value(expr);
+    let (prefix, suffix) = if statements {
+        ("($event) => {\n", "\n}")
+    } else {
+        ("(", "\n)")
+    };
+    let wrapped = format!("{prefix}{expr}{suffix}");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &wrapped, SourceType::ts()).parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        let at = error
+            .labels
+            .first()
+            .map_or(prefix.len(), |l| l.offset() as usize);
+        return Err(Diagnostic::new(
+            offset + at.saturating_sub(prefix.len()).min(expr.len()),
+            format!("in this expression: {}", error.message),
+        ));
+    }
+    let program = &parsed.program;
+    if !matches!(program.body.as_slice(), [Statement::ExpressionStatement(_)]) {
+        return Err(Diagnostic::new(offset, "this is not one expression"));
+    }
+    let semantic = SemanticBuilder::new()
+        .with_build_nodes(true)
+        .build(program)
+        .semantic;
+    let scoping = semantic.scoping();
+    let nodes = semantic.nodes();
+    let mut out = Rewritten::default();
+    // (start, end, replacement), in the wrapped text.
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (name, references) in scoping.root_unresolved_references() {
+        let name: &str = name;
+        for &reference in references {
+            let reference = scoping.get_reference(reference);
+            let node = reference.node_id();
+            let span = nodes.get_node(node).span();
+            let (start, end) = (span.start as usize, span.end as usize);
+            let at = offset + start.saturating_sub(prefix.len());
+            let write = reference.is_write();
+            let replacement = match (scope.local(name), scope.bindings.get(name)) {
+                (Some(Local::Accessor), _) => {
+                    if write {
+                        return Err(Diagnostic::new(
+                            at,
+                            format!("`{name}` is a v-for item: change the list instead"),
+                        ));
+                    }
+                    Some(format!("{name}()"))
+                }
+                (Some(Local::Plain), _) => None,
+                (None, Some(Kind::Ref)) => Some(format!("{name}.value")),
+                (None, Some(Kind::MaybeRef)) => {
+                    if write {
+                        return Err(Diagnostic::new(
+                            at,
+                            format!(
+                                "`{name}` is assigned in the template: declare it with ref() so the view follows it"
+                            ),
+                        ));
+                    }
+                    out.helpers.insert("__unref");
+                    Some(format!("__unref({name})"))
+                }
+                (None, Some(Kind::Plain)) => None,
+                (None, None) => match name {
+                    "$props" => Some("__props".to_owned()),
+                    "$emit" => {
+                        out.emits = true;
+                        Some("__emit".to_owned())
+                    }
+                    "$event" => {
+                        return Err(Diagnostic::new(
+                            at,
+                            "`$event` is the event of an event handler (`@press`)",
+                        ));
+                    }
+                    _ if GLOBALS.contains(&name) => None,
+                    _ => {
+                        if write {
+                            return Err(Diagnostic::new(
+                                at,
+                                format!(
+                                    "`{name}` is a prop: props are the parent's, emit a change instead"
+                                ),
+                            ));
+                        }
+                        Some(format!("__props.{name}"))
+                    }
+                },
+            };
+            let Some(replacement) = replacement else {
+                continue;
+            };
+            let shorthand = matches!(
+                nodes.parent_kind(node),
+                AstKind::ObjectProperty(p) if p.shorthand
+            );
+            let replacement = if shorthand {
+                format!("{name}: {replacement}")
+            } else {
+                replacement
+            };
+            edits.push((start, end, replacement));
+        }
+    }
+    edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut code = wrapped;
+    for (start, end, replacement) in edits {
+        code.replace_range(start..end, &replacement);
+    }
+    out.code = if statements {
+        code
+    } else {
+        // The parentheses go; the line break before the closing one stays
+        // out of the way of a `//` comment in the expression.
+        code[1..code.len() - 2].trim().to_owned()
+    };
+    Ok(out)
+}
+
+/// Whether the handler `expr` is a function to call with the event: a name,
+/// a member path (`store.add`), or a function expression.
+fn is_function_value(expr: &str) -> bool {
+    let trimmed = expr.trim();
+    let path = !trimmed.is_empty()
+        && trimmed.split('.').all(|part| {
+            let part = part.trim();
+            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$')
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+        });
+    if path {
+        return true;
+    }
+    let allocator = Allocator::default();
+    let wrapped = format!("({trimmed})");
+    let parsed = Parser::new(&allocator, &wrapped, SourceType::ts()).parse();
+    parsed.diagnostics.is_empty()
+        && matches!(
+            parsed.program.body.as_slice(),
+            [Statement::ExpressionStatement(s)] if matches!(
+                s.expression.without_parentheses(),
+                oxc::ast::ast::Expression::ArrowFunctionExpression(_)
+                    | oxc::ast::ast::Expression::FunctionExpression(_)
+            )
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(expr: &str, mode: Mode) -> String {
+        let bindings = HashMap::from([
+            ("count".to_owned(), Kind::Ref),
+            ("mouse".to_owned(), Kind::MaybeRef),
+            ("add".to_owned(), Kind::Plain),
+            ("store".to_owned(), Kind::Plain),
+        ]);
+        let locals = [("todo".to_owned(), Local::Accessor)];
+        let scope = Scope {
+            bindings: &bindings,
+            locals: &locals,
+        };
+        rewrite(expr, 0, &scope, mode).unwrap().code
+    }
+
+    #[test]
+    fn names_are_read_by_what_they_are() {
+        assert_eq!(run("count * 2", Mode::Value), "count.value * 2");
+        assert_eq!(run("mouse.x", Mode::Value), "__unref(mouse).x");
+        assert_eq!(run("todo.title", Mode::Value), "todo().title");
+        assert_eq!(run("title ?? 'x'", Mode::Value), "__props.title ?? 'x'");
+        assert_eq!(
+            run("Math.max(count, 1)", Mode::Value),
+            "Math.max(count.value, 1)"
+        );
+        assert_eq!(
+            run("{ count, on: true }", Mode::Value),
+            "{ count: count.value, on: true }"
+        );
+        assert_eq!(
+            run("items.map((i) => i + count)", Mode::Value),
+            "__props.items.map((i) => i + count.value)"
+        );
+    }
+
+    #[test]
+    fn handlers_are_functions() {
+        assert_eq!(run("add", Mode::Handler), "add");
+        assert_eq!(run("store.add", Mode::Handler), "store.add");
+        assert_eq!(
+            run("() => add(count)", Mode::Handler),
+            "() => add(count.value)"
+        );
+        assert_eq!(
+            run("count++", Mode::Handler),
+            "($event) => {\ncount.value++\n}"
+        );
+        assert_eq!(
+            run("count = $event.value", Mode::Handler),
+            "($event) => {\ncount.value = $event.value\n}"
+        );
+    }
+
+    #[test]
+    fn props_cannot_be_assigned() {
+        let bindings = HashMap::new();
+        let scope = Scope {
+            bindings: &bindings,
+            locals: &[],
+        };
+        assert!(rewrite("title = 'x'", 0, &scope, Mode::Handler).is_err());
+    }
+}

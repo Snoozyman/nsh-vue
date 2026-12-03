@@ -1,0 +1,428 @@
+// nsh-vue's runtime: Vue's reactivity API on NSH's reactive graph, and the
+// helpers the .vue compiler's TSX calls (the names starting with `__`).
+//
+// A ref is one NSH signal; `reactive` gives each key of an object its own
+// signal, made the first time something reads it. Everything runs on NSH's
+// graph, so a `.value` read in a template is an NSH binding, `computed` is
+// NSH's, and effects are disposed with the component that made them.
+
+import { batch, cleanup, computed as nshComputed, effect, type Signal, signal, untracked } from "nsh";
+
+// ---------------------------------------------------------------- refs ---
+
+const IS_REF = "__v_isRef";
+const RAW = Symbol("nsh-vue.raw");
+
+/** A value that can change: read and write it as `.value`. */
+export interface Ref<T = any> {
+  value: T;
+  readonly [IS_REF]: true;
+}
+
+/** A value derived from others: read it as `.value`. */
+export interface ComputedRef<T = any> {
+  readonly value: T;
+  readonly [IS_REF]: true;
+}
+
+/** A value, a ref of it or a getter of it. */
+export type MaybeRefOrGetter<T> = T | Ref<T> | ComputedRef<T> | (() => T);
+
+class RefImpl<T> {
+  readonly [IS_REF] = true as const;
+  #signal: Signal<T>;
+  #shallow: boolean;
+
+  constructor(value: T, shallow: boolean) {
+    this.#shallow = shallow;
+    this.#signal = signal(shallow ? value : toReactive(value));
+  }
+
+  get value(): T {
+    return this.#signal();
+  }
+
+  set value(value: T) {
+    this.#signal.set(this.#shallow ? value : toReactive(value));
+  }
+}
+
+/** A ref holding `value`. An object or array in it is made `reactive`. */
+export function ref<T>(value: T): Ref<T>;
+export function ref<T = any>(): Ref<T | undefined>;
+export function ref(value?: unknown): Ref {
+  return isRef(value) ? value : (new RefImpl(value, false) as Ref);
+}
+
+/** A ref that notifies only when `.value` is replaced, not when its contents change. */
+export function shallowRef<T>(value: T): Ref<T>;
+export function shallowRef<T = any>(): Ref<T | undefined>;
+export function shallowRef(value?: unknown): Ref {
+  return isRef(value) ? value : (new RefImpl(value, true) as Ref);
+}
+
+export function isRef<T>(value: Ref<T> | unknown): value is Ref<T> {
+  return typeof value === "object" && value !== null && (value as any)[IS_REF] === true;
+}
+
+/** `ref.value` for a ref, the value itself otherwise. */
+export function unref<T>(value: T | Ref<T> | ComputedRef<T>): T {
+  return isRef(value) ? value.value : (value as T);
+}
+
+/** `unref`, and calls a getter. */
+export function toValue<T>(source: MaybeRefOrGetter<T>): T {
+  return typeof source === "function" ? (source as () => T)() : unref(source);
+}
+
+/** A ref of `object[key]`: reading and writing it reads and writes the key. */
+export function toRef<T extends object, K extends keyof T>(object: T, key: K): Ref<T[K]> {
+  const existing = object[key];
+  if (isRef(existing)) return existing as Ref<T[K]>;
+  return {
+    [IS_REF]: true,
+    get value() {
+      return object[key];
+    },
+    set value(value: T[K]) {
+      object[key] = value;
+    },
+  } as Ref<T[K]>;
+}
+
+/** A ref of each key of `object` (a `reactive` object or props). */
+export function toRefs<T extends object>(object: T): { [K in keyof T]: Ref<T[K]> } {
+  const out = {} as { [K in keyof T]: Ref<T[K]> };
+  for (const key of Object.keys(object) as (keyof T)[]) out[key] = toRef(object, key);
+  return out;
+}
+
+// ------------------------------------------------------------ reactive ---
+
+/** The signals of a reactive object's keys, made when first read. */
+const versions = new WeakMap<object, Map<PropertyKey, Signal<number>>>();
+const proxies = new WeakMap<object, any>();
+/** The key reading the set of keys (`Object.keys`, `for in`) depends on. */
+const KEYS = Symbol("nsh-vue.keys");
+const ARRAY_MUTATORS = new Set(["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin"]);
+const ARRAY_SEARCHES = new Set(["includes", "indexOf", "lastIndexOf"]);
+
+function version(target: object, key: PropertyKey): Signal<number> {
+  let keys = versions.get(target);
+  if (!keys) versions.set(target, (keys = new Map()));
+  let s = keys.get(key);
+  if (!s) keys.set(key, (s = signal(0)));
+  return s;
+}
+
+function track(target: object, key: PropertyKey) {
+  version(target, key)();
+}
+
+function trigger(target: object, key: PropertyKey) {
+  // Only keys something read have a signal: nothing else can depend on it.
+  versions.get(target)?.get(key)?.update((n) => n + 1);
+}
+
+/** Whether `reactive` wraps `value`: plain objects and arrays. */
+function wraps(value: unknown): value is object {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return false;
+  if (Array.isArray(value)) return true;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+const handlers: ProxyHandler<any> = {
+  get(target, key, receiver) {
+    if (key === RAW) return target;
+    if (Array.isArray(target) && typeof key === "string") {
+      if (ARRAY_MUTATORS.has(key)) {
+        // A mutation reads what it changes (`length`): run it untracked, so
+        // an effect that pushes does not depend on the array it changes,
+        // and in one batch, so readers see the array once it is done.
+        const method = (Array.prototype as any)[key];
+        return (...args: unknown[]) => untracked(() => batch(() => method.apply(receiver, args)));
+      }
+      if (ARRAY_SEARCHES.has(key)) {
+        const method = (Array.prototype as any)[key];
+        return (...args: unknown[]) => {
+          track(target, "length");
+          for (let i = 0; i < target.length; i++) track(target, String(i));
+          return method.apply(target, args.map(toRaw));
+        };
+      }
+    }
+    track(target, key);
+    const value = Reflect.get(target, key, receiver);
+    return wraps(value) ? reactive(value) : value;
+  },
+  set(target, key, value, receiver) {
+    value = toRaw(value);
+    const array = Array.isArray(target);
+    const had = Object.prototype.hasOwnProperty.call(target, key);
+    const old = target[key];
+    const length = array ? target.length : 0;
+    const ok = Reflect.set(target, key, value, receiver);
+    if (!had || !Object.is(old, value)) {
+      batch(() => {
+        trigger(target, key);
+        if (!had) trigger(target, KEYS);
+        if (array && target.length !== length) {
+          trigger(target, "length");
+          // Shortening an array removes the entries past its new end.
+          for (let i = target.length; i < length; i++) trigger(target, String(i));
+        }
+      });
+    }
+    return ok;
+  },
+  deleteProperty(target, key) {
+    const had = Object.prototype.hasOwnProperty.call(target, key);
+    const ok = Reflect.deleteProperty(target, key);
+    if (had && ok) {
+      batch(() => {
+        trigger(target, key);
+        trigger(target, KEYS);
+      });
+    }
+    return ok;
+  },
+  has(target, key) {
+    track(target, key);
+    return Reflect.has(target, key);
+  },
+  ownKeys(target) {
+    track(target, Array.isArray(target) ? "length" : KEYS);
+    return Reflect.ownKeys(target);
+  },
+};
+
+/**
+ * `object`, reactive: reading a key in a binding, `computed` or effect
+ * follows it, and writing one updates them. Nested plain objects and arrays
+ * are reactive when read. Other objects (`Map`, `Date`, class instances) are
+ * left as they are.
+ */
+export function reactive<T extends object>(object: T): T {
+  if (!wraps(object)) return object;
+  if ((object as any)[RAW]) return object;
+  let proxy = proxies.get(object);
+  if (!proxy) proxies.set(object, (proxy = new Proxy(object, handlers)));
+  return proxy;
+}
+
+export function isReactive(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !!(value as any)[RAW];
+}
+
+/** The plain object behind a `reactive` one. */
+export function toRaw<T>(value: T): T {
+  const raw = typeof value === "object" && value !== null ? (value as any)[RAW] : undefined;
+  return raw ?? value;
+}
+
+function toReactive<T>(value: T): T {
+  return wraps(value) ? (reactive(value) as T) : value;
+}
+
+// -------------------------------------------------------------- derive ---
+
+/** A value computed from refs and reactive objects, again when they change. */
+export function computed<T>(getter: () => T): ComputedRef<T>;
+export function computed<T>(options: { get: () => T; set: (value: T) => void }): Ref<T>;
+export function computed<T>(source: (() => T) | { get: () => T; set: (value: T) => void }): Ref<T> {
+  const get = typeof source === "function" ? source : source.get;
+  const set = typeof source === "function" ? undefined : source.set;
+  const value = nshComputed(() => get());
+  return {
+    [IS_REF]: true,
+    get value() {
+      return value();
+    },
+    set value(next: T) {
+      if (!set) throw new Error("nsh-vue: this computed ref is read-only (pass { get, set } to write it)");
+      set(next);
+    },
+  } as Ref<T>;
+}
+
+// --------------------------------------------------------------- watch ---
+
+/** Stops a watcher. */
+export type WatchStopHandle = () => void;
+export type OnCleanup = (fn: () => void) => void;
+
+/** Runs `fn` now, and again whenever what it read changes. */
+export function watchEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+  let stopped = false;
+  effect(() => {
+    if (!stopped) fn(cleanup);
+  });
+  return () => {
+    stopped = true;
+  };
+}
+
+export interface WatchOptions {
+  /** Call `callback` at once, with the current value. */
+  immediate?: boolean;
+  /** Follow every nested key of the value. A reactive object is watched deeply anyway. */
+  deep?: boolean;
+  /** Stop after the first call. */
+  once?: boolean;
+}
+
+type WatchSource<T = any> = Ref<T> | ComputedRef<T> | (() => T) | object;
+
+/**
+ * Calls `callback(value, oldValue)` when `source` changes: a ref, a getter,
+ * a reactive object (watched deeply), or an array of them.
+ */
+export function watch<T = any>(
+  source: WatchSource<T> | WatchSource[],
+  callback: (value: T, oldValue: T | undefined, onCleanup: OnCleanup) => void,
+  options: WatchOptions = {},
+): WatchStopHandle {
+  const read = (s: WatchSource): unknown =>
+    isRef(s) ? s.value : typeof s === "function" ? (s as () => unknown)() : s;
+  const deepSource = !Array.isArray(source) && !isRef(source) && typeof source === "object";
+  const getter = Array.isArray(source) ? () => source.map(read) : () => read(source as WatchSource);
+  const deep = options.deep || deepSource;
+  let first = true;
+  let stopped = false;
+  let old: unknown;
+  effect(() => {
+    if (stopped) return;
+    const value = getter();
+    if (deep) traverse(value, new Set());
+    untracked(() => {
+      if (first) {
+        first = false;
+        if (!options.immediate) {
+          old = value;
+          return;
+        }
+      }
+      callback(value as T, old as T | undefined, cleanup);
+      old = value;
+      if (options.once) stopped = true;
+    });
+  });
+  return () => {
+    stopped = true;
+  };
+}
+
+/** Reads every nested key of `value`, so the effect reading it follows them. */
+function traverse(value: unknown, seen: Set<unknown>) {
+  if (typeof value !== "object" || value === null || seen.has(value)) return;
+  seen.add(value);
+  if (isRef(value)) return traverse(value.value, seen);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) traverse(value[i], seen);
+  } else {
+    for (const key of Object.keys(value)) traverse((value as any)[key], seen);
+  }
+}
+
+// ----------------------------------------------------------- lifecycle ---
+
+/** Runs `fn` once the component's views are made. */
+export function onMounted(fn: () => void) {
+  effect(() => untracked(fn));
+}
+
+/** Runs `fn` when the component goes away: its `v-if` hides, its `v-for` row leaves, its page pops. */
+export function onUnmounted(fn: () => void) {
+  cleanup(fn);
+}
+
+/** The same as `onUnmounted`: NSH removes a component's views after its cleanups. */
+export function onBeforeUnmount(fn: () => void) {
+  cleanup(fn);
+}
+
+// ----------------------------------------------- the compiler's helpers ---
+
+/** The prop of the listener of `event`: `change` → `onChange`, `update:modelValue` → `onUpdateModelValue`. */
+export function __handler(event: string): string {
+  let out = "on";
+  for (const part of event.split(/[-:]/)) {
+    if (part) out += part[0].toUpperCase() + part.slice(1);
+  }
+  return out;
+}
+
+/** `emit` of `defineEmits`: calls the listener the parent passed as a prop. */
+export function __emits(props: Record<string, any>) {
+  return (event: string, ...args: unknown[]) => {
+    const listener = props[__handler(event)];
+    if (typeof listener === "function") listener(...args);
+    else if (Array.isArray(listener)) for (const l of listener) l(...args);
+  };
+}
+
+/** `withDefaults(defineProps(), defaults)`: each prop the parent leaves out is its default. */
+export function __defaults<T extends object>(props: T, defaults: Record<string, unknown>): T {
+  return new Proxy(props, {
+    get(target, key, receiver) {
+      const value = Reflect.get(target, key, receiver);
+      return value === undefined && typeof key === "string" && key in defaults ? defaults[key] : value;
+    },
+  });
+}
+
+/**
+ * `defineModel(name)`: a ref of the prop `name` that the parent binds with
+ * `v-model`; writing it calls `onUpdate<Name>`. Without a `v-model` the
+ * component keeps the value itself.
+ */
+export function __model<T>(props: Record<string, any>, name: string, options: { default?: T } = {}): Ref<T> {
+  const local = signal<T>(untracked(() => props[name]) ?? (options.default as T));
+  const listener = __handler(`update:${name}`);
+  return {
+    [IS_REF]: true,
+    get value() {
+      const passed = props[name];
+      return passed !== undefined ? passed : local();
+    },
+    set value(value: T) {
+      local.set(value);
+      props[listener]?.(value);
+    },
+  } as Ref<T>;
+}
+
+/** `ref` of a setup binding that may or may not be a ref, read in a template. */
+export const __unref = unref;
+
+/** `:class`: a string, an array or an object of class names (`{ active: on }`) to one string. */
+export function __class(...parts: unknown[]): string {
+  let out = "";
+  const add = (part: unknown) => {
+    if (!part) return;
+    if (typeof part === "string") out += (out ? " " : "") + part;
+    else if (Array.isArray(part)) part.forEach(add);
+    else if (typeof part === "object") {
+      for (const [name, on] of Object.entries(part)) if (on) add(name);
+    }
+  };
+  parts.forEach(add);
+  return out;
+}
+
+/**
+ * The items `v-for` shows: an array, an iterable or a count (`n in 5` is 1
+ * to 5). Reading every item makes the list follow each change of a
+ * reactive array, and the copy is a new array for `Each` to compare.
+ */
+export function __list<T>(source: readonly T[] | Iterable<T> | number | null | undefined): T[] {
+  if (source == null) return [];
+  if (typeof source === "number") return Array.from({ length: source }, (_, i) => (i + 1) as T);
+  if (Array.isArray(source)) {
+    const out = new Array<T>(source.length);
+    for (let i = 0; i < source.length; i++) out[i] = source[i];
+    return out;
+  }
+  return Array.from(source as Iterable<T>);
+}

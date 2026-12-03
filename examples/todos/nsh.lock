@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "nsh-vue",
+      "version": "0.1.0",
+      "path": "../..",
+      "exports": {
+        "nsh-vue": "runtime/index.ts"
+      },
+      "language": "vue"
+    }
+  ]
+}

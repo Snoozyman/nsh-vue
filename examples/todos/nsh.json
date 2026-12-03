@@ -1,0 +1,1 @@
+{ "name": "nsh-vue todos", "id": "com.example.nshvuetodos", "version": "1.0.0", "build": 1, "dependencies": { "nsh-vue": { "path": "../.." } } }

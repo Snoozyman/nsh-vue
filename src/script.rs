@@ -1,0 +1,539 @@
+//! `<script setup>` and `<script>`: what their top-level names are, and the
+//! code they become.
+//!
+//! `<script setup>` is the component's body: its imports and types go to the
+//! top of the module and the rest into the component function, with its
+//! macros (`defineProps`, `defineEmits`, `defineModel`, `withDefaults`)
+//! replaced by what they are at run time. Its top-level names are what the
+//! template can read, each a [`Kind`] that says how the template reads it.
+//! A plain `<script>` is the module's own code, kept as it is.
+
+use std::collections::{BTreeSet, HashMap};
+
+use oxc::{
+    allocator::Allocator,
+    ast::ast::{
+        Argument, BindingPattern, Declaration, Expression, ImportDeclarationSpecifier,
+        ModuleExportName, Statement, VariableDeclarationKind,
+    },
+    parser::Parser,
+    span::{GetSpan, SourceType, Span},
+};
+
+use crate::{Diagnostic, sfc::Block};
+
+/// How the template reads a top-level name of the script, as Vue's
+/// compiler tells them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Made by `ref`, `computed`, `shallowRef`, `toRef` or `defineModel`:
+    /// read as `name.value`.
+    Ref,
+    /// A `let`, or a `const` some other call returns: read as
+    /// `__unref(name)`, which reads a ref and leaves anything else.
+    MaybeRef,
+    /// Anything else (a function, an import, a `reactive` object, a
+    /// literal): read as it is.
+    Plain,
+}
+
+/// A piece of generated code and the offset in the `.vue` file it comes
+/// from (`None`: made by the compiler).
+pub(crate) type Piece = (Option<usize>, String);
+
+/// What a script block gives the component.
+#[derive(Debug, Default)]
+pub(crate) struct Script {
+    /// Imports and types, for the top of the module.
+    pub hoisted: Vec<Piece>,
+    /// The rest: the component's body (`<script setup>`) or the module's
+    /// code (`<script>`).
+    pub body: Vec<Piece>,
+    pub bindings: HashMap<String, Kind>,
+    /// The module each imported name comes from, to tell NSH's controls
+    /// from other components (`v-model`).
+    pub imports: HashMap<String, String>,
+    /// The props' type, from `defineProps<T>()`.
+    pub props_type: Option<String>,
+    /// The props' defaults, from `withDefaults(defineProps(), defaults)`.
+    pub defaults: Option<String>,
+    /// The `nsh-vue` helpers the code calls.
+    pub helpers: BTreeSet<&'static str>,
+}
+
+/// The functions whose result is a ref, by the name `nsh-vue` exports them.
+const REF_FUNCTIONS: &[&str] = &["ref", "shallowRef", "computed", "toRef", "customRef"];
+
+/// The functions whose result is a reactive object, read as it is.
+const REACTIVE_FUNCTIONS: &[&str] = &["reactive"];
+
+/// Vue's module, which a `.vue` file may import from as it does in Vue:
+/// its imports are `nsh-vue`'s.
+const VUE: &str = "vue";
+pub(crate) const RUNTIME: &str = "nsh-vue";
+
+/// Reads the script `block` of `source`: `<script setup>` when `setup`.
+pub(crate) fn read(source: &str, block: &Block, setup: bool) -> Result<Script, Vec<Diagnostic>> {
+    let base = block.start;
+    let content = block.content(source);
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, content, SourceType::ts()).parse();
+    if !parsed.diagnostics.is_empty() {
+        return Err(parsed
+            .diagnostics
+            .iter()
+            .map(|e| {
+                let offset = e.labels.first().map_or(0, |l| l.offset() as usize);
+                Diagnostic::new(base + offset, e.message.to_string())
+            })
+            .collect());
+    }
+    let mut reader = Reader {
+        content,
+        base,
+        setup,
+        script: Script::default(),
+        ref_functions: BTreeSet::new(),
+        reactive_functions: BTreeSet::new(),
+        edits: Vec::new(),
+        errors: Vec::new(),
+    };
+    for statement in &parsed.program.body {
+        reader.statement(statement);
+    }
+    if !reader.errors.is_empty() {
+        return Err(reader.errors);
+    }
+    reader.finish();
+    Ok(reader.script)
+}
+
+struct Reader<'s> {
+    content: &'s str,
+    base: usize,
+    setup: bool,
+    script: Script,
+    /// The local names of `nsh-vue`'s functions that make refs.
+    ref_functions: BTreeSet<String>,
+    /// The local names of `nsh-vue`'s `reactive`.
+    reactive_functions: BTreeSet<String>,
+    /// Replacements in the content, by span: `None` moves the code to the
+    /// top of the module.
+    edits: Vec<(Span, Option<String>)>,
+    errors: Vec<Diagnostic>,
+}
+
+impl Reader<'_> {
+    fn text(&self, span: Span) -> &str {
+        &self.content[span.start as usize..span.end as usize]
+    }
+
+    fn error(&mut self, span: Span, message: impl Into<String>) {
+        self.errors
+            .push(Diagnostic::new(self.base + span.start as usize, message));
+    }
+
+    fn hoist(&mut self, span: Span) {
+        self.edits.push((span, None));
+    }
+
+    fn statement(&mut self, statement: &Statement) {
+        match statement {
+            Statement::ImportDeclaration(import) => {
+                let source = import.source.value.as_str();
+                let from = if source == VUE { RUNTIME } else { source };
+                if source == VUE {
+                    // `from "vue"` reads `nsh-vue`'s exports.
+                    self.edits
+                        .push((import.source.span, Some(format!("{RUNTIME:?}"))));
+                }
+                for specifier in import.specifiers.iter().flatten() {
+                    let local = specifier.local().name.to_string();
+                    if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier
+                        && from == RUNTIME
+                        && let ModuleExportName::IdentifierName(imported) = &s.imported
+                    {
+                        if REF_FUNCTIONS.contains(&imported.name.as_str()) {
+                            self.ref_functions.insert(local.clone());
+                        } else if REACTIVE_FUNCTIONS.contains(&imported.name.as_str()) {
+                            self.reactive_functions.insert(local.clone());
+                        }
+                    }
+                    self.script.imports.insert(local.clone(), from.to_owned());
+                    self.script.bindings.insert(local, Kind::Plain);
+                }
+                self.hoist(import.span);
+            }
+            Statement::TSTypeAliasDeclaration(d) => {
+                if self.setup {
+                    self.hoist(d.span);
+                }
+            }
+            Statement::TSInterfaceDeclaration(d) => {
+                if self.setup {
+                    self.hoist(d.span);
+                }
+            }
+            Statement::ExportDeclaration(export) if self.setup => match &export.declaration {
+                Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
+                    self.hoist(export.span)
+                }
+                _ => self.error(
+                    export.span,
+                    "<script setup> cannot export: it is the component's body (export from a <script> block)",
+                ),
+            },
+            Statement::ExportDefaultDeclaration(export) => self.error(
+                export.span,
+                "the component is the file's default export: export other things by name from a <script> block",
+            ),
+            Statement::ExportNamedDeclaration(export) if self.setup => {
+                if export.export_kind.is_value() {
+                    self.error(export.span, "<script setup> cannot export: it is the component's body");
+                } else {
+                    self.hoist(export.span);
+                }
+            }
+            Statement::ExportDeclaration(export) => {
+                if let Declaration::VariableDeclaration(v) = &export.declaration {
+                    self.variables(v);
+                }
+            }
+            Statement::VariableDeclaration(v) => self.variables(v),
+            Statement::FunctionDeclaration(f) => {
+                if let Some(id) = &f.id {
+                    self.script.bindings.insert(id.name.to_string(), Kind::Plain);
+                }
+            }
+            Statement::ClassDeclaration(c) => {
+                if let Some(id) = &c.id {
+                    self.script.bindings.insert(id.name.to_string(), Kind::Plain);
+                }
+            }
+            Statement::TSEnumDeclaration(e) => {
+                self.script
+                    .bindings
+                    .insert(e.id.name.to_string(), Kind::Plain);
+            }
+            Statement::ExpressionStatement(s) if self.setup => {
+                if let Expression::CallExpression(call) = &s.expression
+                    && let Some(name) = macro_name(&call.callee)
+                {
+                    match name {
+                        // Props and emits need no name to exist: the props
+                        // are the component's argument either way.
+                        "defineProps" | "withDefaults" => {
+                            self.props_type(call);
+                            if name == "withDefaults" {
+                                self.defaults(call);
+                            }
+                            self.edits.push((s.span, Some(String::new())));
+                        }
+                        "defineEmits" | "defineOptions" | "defineExpose" | "defineSlots" => {
+                            self.edits.push((s.span, Some(String::new())));
+                        }
+                        "defineModel" => self.error(
+                            call.span,
+                            "give defineModel() a name: `const model = defineModel()`",
+                        ),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn variables(&mut self, v: &oxc::ast::ast::VariableDeclaration) {
+        let constant = matches!(v.kind, VariableDeclarationKind::Const);
+        for declarator in &v.declarations {
+            let macro_call = match &declarator.init {
+                Some(Expression::CallExpression(call)) => {
+                    macro_name(&call.callee).map(|name| (name, call))
+                }
+                _ => None,
+            };
+            if let Some((name, call)) = macro_call {
+                if !self.setup {
+                    self.error(call.span, format!("{name}() belongs in <script setup>"));
+                    continue;
+                }
+                let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                    self.error(
+                        declarator.id.span(),
+                        format!(
+                            "do not take apart what {name}() returns: a component runs once, so the \
+                             names would keep their first values. Name it (`const props = {name}()`) \
+                             and read `props.title`, or `title` in the template"
+                        ),
+                    );
+                    continue;
+                };
+                let (replacement, kind) = match name {
+                    "defineProps" => {
+                        self.props_type(call);
+                        ("__props".to_owned(), Kind::Plain)
+                    }
+                    "withDefaults" => {
+                        self.props_type(call);
+                        self.defaults(call);
+                        ("__props".to_owned(), Kind::Plain)
+                    }
+                    "defineEmits" => {
+                        self.script.helpers.insert("__emits");
+                        ("__emits(__props)".to_owned(), Kind::Plain)
+                    }
+                    "defineModel" => {
+                        let (prop, options) = match call.arguments.first() {
+                            Some(Argument::StringLiteral(s)) => (
+                                s.value.to_string(),
+                                call.arguments
+                                    .get(1)
+                                    .map(|a| self.text(a.span()).to_owned()),
+                            ),
+                            Some(other) => (
+                                "modelValue".to_owned(),
+                                Some(self.text(other.span()).to_owned()),
+                            ),
+                            None => ("modelValue".to_owned(), None),
+                        };
+                        self.script.helpers.insert("__model");
+                        let options = options.map_or(String::new(), |o| format!(", {o}"));
+                        (format!("__model(__props, {prop:?}{options})"), Kind::Ref)
+                    }
+                    _ => {
+                        self.error(call.span, format!("{name}() is a statement of its own"));
+                        continue;
+                    }
+                };
+                self.edits.push((call.span, Some(replacement)));
+                self.script.bindings.insert(id.name.to_string(), kind);
+                continue;
+            }
+            let kind = if !constant {
+                Kind::MaybeRef
+            } else {
+                self.kind_of(declarator.init.as_ref())
+            };
+            match &declarator.id {
+                BindingPattern::BindingIdentifier(id) => {
+                    self.script.bindings.insert(id.name.to_string(), kind);
+                }
+                pattern => {
+                    // A name taken apart from a value may be a ref.
+                    for id in pattern.get_binding_identifiers() {
+                        self.script
+                            .bindings
+                            .insert(id.name.to_string(), Kind::MaybeRef);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a `const` initialized with `init` is.
+    fn kind_of(&self, init: Option<&Expression>) -> Kind {
+        let Some(init) = init else {
+            return Kind::Plain;
+        };
+        match init.without_parentheses() {
+            Expression::CallExpression(call) => match &call.callee {
+                Expression::Identifier(callee)
+                    if self.ref_functions.contains(callee.name.as_str()) =>
+                {
+                    Kind::Ref
+                }
+                // A reactive object is read as it is, as Vue reads one.
+                Expression::Identifier(callee)
+                    if self.reactive_functions.contains(callee.name.as_str()) =>
+                {
+                    Kind::Plain
+                }
+                // A call of anything else may return a ref (a composable).
+                _ => Kind::MaybeRef,
+            },
+            Expression::AwaitExpression(_)
+            | Expression::Identifier(_)
+            | Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::ConditionalExpression(_)
+            | Expression::LogicalExpression(_) => Kind::MaybeRef,
+            Expression::TSAsExpression(e) => self.kind_of(Some(&e.expression)),
+            Expression::TSSatisfiesExpression(e) => self.kind_of(Some(&e.expression)),
+            Expression::TSNonNullExpression(e) => self.kind_of(Some(&e.expression)),
+            _ => Kind::Plain,
+        }
+    }
+
+    /// Records the props' type of `defineProps<T>()`, inside `withDefaults`
+    /// too.
+    fn props_type(&mut self, call: &oxc::ast::ast::CallExpression) {
+        let call = match (macro_name(&call.callee), call.arguments.first()) {
+            (Some("withDefaults"), Some(Argument::CallExpression(inner))) => inner,
+            _ => call,
+        };
+        if let Some(t) = &call.type_arguments
+            && let Some(first) = t.params.first()
+        {
+            self.script.props_type = Some(self.text(first.span()).to_owned());
+        }
+    }
+
+    /// Records the defaults of `withDefaults(defineProps(), defaults)`: the
+    /// component gives its props them first thing, so the script and the
+    /// template read the props with them alike.
+    fn defaults(&mut self, call: &oxc::ast::ast::CallExpression) {
+        let defaults = call
+            .arguments
+            .get(1)
+            .map_or("{}".to_owned(), |a| self.text(a.span()).to_owned());
+        self.script.helpers.insert("__defaults");
+        self.script.defaults = Some(defaults);
+    }
+
+    /// Applies the edits: the hoisted code and the body, each piece with
+    /// where it comes from.
+    fn finish(&mut self) {
+        let mut edits = std::mem::take(&mut self.edits);
+        edits.sort_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
+        let mut pos = 0u32;
+        let mut i = 0;
+        while i < edits.len() {
+            let (span, replacement) = edits[i].clone();
+            if span.start < pos {
+                // Inside a hoisted statement: applied with it.
+                i += 1;
+                continue;
+            }
+            self.body_piece(pos, span.start);
+            match replacement {
+                Some(text) => {
+                    self.script
+                        .body
+                        .push((Some(self.base + span.start as usize), text));
+                }
+                None => {
+                    // The hoisted statement, with the edits inside it.
+                    let mut text = String::new();
+                    let mut at = span.start;
+                    let mut j = i + 1;
+                    while j < edits.len() && edits[j].0.start < span.end {
+                        let (inner, replacement) = &edits[j];
+                        text.push_str(&self.content[at as usize..inner.start as usize]);
+                        text.push_str(replacement.as_deref().unwrap_or_default());
+                        at = inner.end;
+                        j += 1;
+                    }
+                    text.push_str(&self.content[at as usize..span.end as usize]);
+                    if !text.trim_end().ends_with(';') && !text.trim_end().ends_with('}') {
+                        text.push(';');
+                    }
+                    self.script
+                        .hoisted
+                        .push((Some(self.base + span.start as usize), text));
+                }
+            }
+            pos = span.end;
+            i += 1;
+        }
+        self.body_piece(pos, self.content.len() as u32);
+    }
+
+    fn body_piece(&mut self, from: u32, to: u32) {
+        if from < to {
+            self.script.body.push((
+                Some(self.base + from as usize),
+                self.content[from as usize..to as usize].to_owned(),
+            ));
+        }
+    }
+}
+
+/// The compiler macro `callee` names, if any.
+fn macro_name<'a>(callee: &'a Expression) -> Option<&'a str> {
+    let Expression::Identifier(id) = callee else {
+        return None;
+    };
+    let name = id.name.as_str();
+    matches!(
+        name,
+        "defineProps"
+            | "withDefaults"
+            | "defineEmits"
+            | "defineModel"
+            | "defineOptions"
+            | "defineExpose"
+            | "defineSlots"
+    )
+    .then_some(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_setup(code: &str) -> Result<Script, Vec<Diagnostic>> {
+        let source = format!("<script setup lang=\"ts\">{code}</script>");
+        let sfc = crate::sfc::parse(&source).unwrap();
+        read(&source, sfc.script_setup.as_ref().unwrap(), true)
+    }
+
+    fn body(script: &Script) -> String {
+        script.body.iter().map(|(_, t)| t.as_str()).collect()
+    }
+
+    #[test]
+    fn names_are_told_apart() {
+        let s = read_setup(
+            "import { ref, computed as c, reactive } from 'vue'\n\
+             import Row from './Row.vue'\n\
+             const count = ref(0)\n\
+             const double = c(() => count.value * 2)\n\
+             const state = reactive({ a: 1 })\n\
+             const mouse = useMouse()\n\
+             let total = 0\n\
+             const label = 'hi'\n\
+             function inc() { count.value++ }\n",
+        )
+        .unwrap();
+        let kind = |n: &str| s.bindings[n];
+        assert_eq!(kind("count"), Kind::Ref);
+        assert_eq!(kind("double"), Kind::Ref);
+        assert_eq!(kind("state"), Kind::Plain);
+        assert_eq!(kind("mouse"), Kind::MaybeRef);
+        assert_eq!(kind("total"), Kind::MaybeRef);
+        assert_eq!(kind("label"), Kind::Plain);
+        assert_eq!(kind("inc"), Kind::Plain);
+        assert_eq!(kind("Row"), Kind::Plain);
+        assert_eq!(s.imports["Row"], "./Row.vue");
+        let hoisted: String = s.hoisted.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(hoisted.contains("from \"nsh-vue\""), "{hoisted}");
+        assert!(!body(&s).contains("import"));
+    }
+
+    #[test]
+    fn macros_become_their_run_time_values() {
+        let s = read_setup(
+            "interface Props { title: string; count?: number }\n\
+             const props = withDefaults(defineProps<Props>(), { count: 1 })\n\
+             const emit = defineEmits<{ change: [n: number] }>()\n\
+             const open = defineModel<boolean>('open', { default: false })\n\
+             defineOptions({ name: 'X' })\n",
+        )
+        .unwrap();
+        let body = body(&s);
+        assert!(body.contains("const props = __props"), "{body}");
+        assert_eq!(s.defaults.as_deref(), Some("{ count: 1 }"));
+        assert!(body.contains("const emit = __emits(__props)"));
+        assert!(body.contains("const open = __model(__props, \"open\", { default: false })"));
+        assert!(!body.contains("defineOptions"));
+        assert_eq!(s.props_type.as_deref(), Some("Props"));
+        assert_eq!(s.bindings["open"], Kind::Ref);
+    }
+
+    #[test]
+    fn destructured_props_are_refused() {
+        let errors = read_setup("const { title } = defineProps<{ title: string }>()").unwrap_err();
+        assert!(errors[0].message.contains("do not take apart"));
+    }
+}

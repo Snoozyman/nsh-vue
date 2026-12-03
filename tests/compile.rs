@@ -1,0 +1,172 @@
+//! What `.vue` files compile to, and what the compiler refuses.
+
+fn compile(name: &str, source: &str) -> String {
+    match nsh_vue::compile(source, name) {
+        Ok(c) => c.code,
+        Err(e) => panic!("{}", nsh_vue::render(source, name, &e)),
+    }
+}
+
+fn refuse(source: &str) -> String {
+    match nsh_vue::compile(source, "Bad.vue") {
+        Ok(c) => panic!("compiled:\n{}", c.code),
+        Err(e) => nsh_vue::render(source, "Bad.vue", &e),
+    }
+}
+
+fn panel() -> String {
+    compile("Panel.vue", include_str!("fixtures/Panel.vue"))
+}
+
+#[test]
+fn the_component_is_the_default_export() {
+    let code = panel();
+    assert!(code.contains(
+        "export default function Panel(__props: { title: string; tone?: Tone; items: string[] })"
+    ));
+    // Imports and module code at the top; `vue` is nsh-vue.
+    assert!(code.contains("import { computed, ref, watch, onMounted } from \"nsh-vue\";"));
+    assert!(code.contains("export type Tone = \"info\" | \"warn\";"));
+    let body = &code[code.find("export default").unwrap()..];
+    assert!(!body.contains("import "));
+}
+
+#[test]
+fn macros() {
+    let code = panel();
+    assert!(code.contains("__props = __defaults(__props, {\n  tone: \"info\",\n});"));
+    assert!(code.contains("const props = __props;"));
+    assert!(code.contains("const emit = __emits(__props);"));
+    assert!(code.contains("const open = __model(__props, \"open\", { default: true });"));
+}
+
+#[test]
+fn template_names() {
+    let code = panel();
+    // Refs read `.value`; props through the props object; a composable's
+    // result may be a ref.
+    assert!(code.contains("Careful, {name.value}"));
+    assert!(code.contains("{__props.title}"));
+    assert!(code.contains("{__unref(now).toLocaleTimeString()}"));
+    assert!(code.contains(
+        "class={__class(\"gap-2\", { 'bg-muted': loud.value, 'opacity-50': !open.value })}"
+    ));
+}
+
+#[test]
+fn control_flow() {
+    let code = panel();
+    assert!(code.contains(
+        "<If when={level.value > 1} else={<If when={name.value} else={<Text class=\"text-muted-foreground\">Who are you?</Text>}>"
+    ));
+    assert!(code.contains("<Each of={__list(__props.items)} key={(item) => item}>{(item, i) => ("));
+    assert!(code.contains("{i() + 1}. {item()}"));
+    assert!(code.contains("{\" & welcome\"}"));
+}
+
+#[test]
+fn models_and_events() {
+    let code = panel();
+    // NSH's controls: their prop and `onChange({ prop })`.
+    assert!(code.contains(
+        "value={name.value} onChange={($event) => {\nname.value = $event.value.trim()\n}}"
+    ));
+    assert!(code.contains(
+        "<Switch checked={loud.value} onChange={($event) => {\nloud.value = $event.checked\n}} />"
+    ));
+    // A .vue component: Vue's `modelValue` and `onUpdate…`.
+    assert!(code.contains(
+        "modelValue={name.value} onUpdateModelValue={($event) => {\nname.value = $event\n}}"
+    ));
+    assert!(code.contains("open={open.value} onUpdateOpen="));
+    assert!(code.contains("onClose={($event) => {\nemit('close')\n}}"));
+    assert!(code.contains("ref={(el) => (input.value = el)}"));
+}
+
+#[test]
+fn slots() {
+    let code = panel();
+    assert!(code.contains(
+        "typeof __props.header === \"function\" ? __props.header({ title: __props.title }) : (__props.header ?? (<Text"
+    ));
+    assert!(code.contains("{__props.children}"));
+    assert!(code.contains("<Field label={({ text }) => (<Text>{text}</Text>)}>"));
+}
+
+#[test]
+fn text_next_to_an_interpolation_keeps_its_space() {
+    let code = compile(
+        "Left.vue",
+        "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(1)\n</script>\n<template>\n  <Text>\n    {{ n }}\n    left\n  </Text>\n</template>",
+    );
+    assert!(code.contains("<Text>{n.value} left</Text>"), "{code}");
+}
+
+#[test]
+fn a_source_map_points_into_the_vue_file() {
+    let source = include_str!("fixtures/Panel.vue");
+    let compiled = nsh_vue::compile(source, "Panel.vue").unwrap();
+    let map: serde_json::Value = serde_json::from_str(&compiled.map).unwrap();
+    assert_eq!(map["sources"][0], "Panel.vue");
+    assert_eq!(map["sourcesContent"][0], source);
+    assert!(!map["mappings"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn unsupported_input_is_refused() {
+    let cases = [
+        (
+            "<template><View /></template><style>.a {}</style>",
+            "<style> is not supported",
+        ),
+        (
+            "<script setup>\nconst { title } = defineProps<{ title: string }>()\n</script>",
+            "do not take apart what defineProps() returns",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View v-show=\"x\" /></template>",
+            "v-show is not supported",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View @press.stop=\"f\" /></template>",
+            "the event modifier `.stop` is not supported",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View style=\"color: red\" /></template>",
+            "a style string is not supported",
+        ),
+        ("<template><Card /></template>", "<Card> is not imported"),
+        (
+            "<script setup>import { Text } from 'nsh'</script><template><Text v-else /></template>",
+            "follows no v-if",
+        ),
+        (
+            "<script setup>import { Text } from 'nsh'</script><template><Text v-for=\"{ a } in xs\" /></template>",
+            "a v-for item is a name",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View @press=\"title = 1\" /></template>",
+            "`title` is a prop",
+        ),
+        (
+            "<script setup>export const x = 1</script>",
+            "<script setup> cannot export",
+        ),
+    ];
+    for (source, expected) in cases {
+        let errors = refuse(source);
+        assert!(errors.contains(expected), "{source}\n→ {errors}");
+        assert!(errors.starts_with("Bad.vue:"), "{errors}");
+    }
+}
+
+#[test]
+fn errors_name_the_line_and_column() {
+    let errors = refuse(
+        "<script setup>\nimport { View } from 'nsh'\n</script>\n<template>\n  <View v-html=\"x\" />\n</template>\n",
+    );
+    assert!(
+        errors.starts_with("Bad.vue:5:9: v-html is not supported"),
+        "{errors}"
+    );
+}
