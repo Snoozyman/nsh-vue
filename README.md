@@ -18,6 +18,7 @@ cargo install --git https://github.com/Snoozyman/nsh-vue nsh-vue          # the 
 ```sh
 nsh-vue build        # compile every .vue file under the current directory once
 nsh-vue watch        # and again on each change: run it beside `nsh dev`
+nsh-vue check        # build, then `nsh check`, its errors at their .vue lines
 ```
 
 `Counter.vue` compiles to `Counter.tsx`, next to it. Import the component without the extension, `import Counter from "./Counter"`, which reads the `.tsx`. Inside `.vue` files, `import Row from "./Row.vue"` works as in Vue: the compiler rewrites it.
@@ -120,7 +121,8 @@ Text always sits inside `<Text>`. Colors are theme tokens, not hex.
 - `withDefaults(defineProps<Props>(), { count: 0 })` gives defaults for props the parent leaves out.
 - `defineEmits<{ change: [value: number] }>()` or `defineEmits(["change"])`. `emit("change", 3)` calls the parent's `@change` listener. The listener prop is `onChange`. `update:modelValue` becomes `onUpdateModelValue`.
 - `defineModel<string>()` (prop `modelValue`) or `defineModel<boolean>("open")`. Writing `model.value = x` notifies the parent's `v-model`. Without a `v-model` from the parent, the component keeps the value itself.
-- `defineOptions`, `defineExpose` and `defineSlots` are accepted and ignored.
+- `defineOptions` and `defineSlots` are accepted and ignored.
+- `defineExpose`, and a `ref` on a `.vue` component, are errors: nsh-vue gives a parent no handle on a child component. Pass props down and emit events up.
 
 Destructuring the props is an error:
 
@@ -179,7 +181,8 @@ Exported by `nsh-vue`:
 
 ## Not supported
 
-- `provide`, `inject`, `nextTick`, `onUpdated`, the Options API
+- `provide`, `inject`, `nextTick`, `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
+- `$attrs`, `$slots`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`
 - `v-show`, `v-html`, `v-once`, `v-memo` (errors)
@@ -208,9 +211,25 @@ Other differences:
 
 ## Errors
 
-The compiler reports `file:line:column: message` for every unsupported construct. Nothing unsupported is dropped silently.
+The compiler reports `file:line:column: message` for the Vue it does not support, as listed above.
 
-`nsh check` type-checks the compiled `.tsx` of every `lang="ts"` component like the rest of the app: the script, the template's expressions, and the props a parent passes (`defineProps<T>()`'s `T`). Its errors name the line of the `.tsx` file, which follows the `.vue` file's order. Without a type argument (`defineProps(["title"])`), a component takes any props.
+A tag that names nothing in scope gets the import it needs, or the name it is a typo of:
+
+```
+Card.vue:8:6: <Button> is not imported: add `import { Button } from "nsh/base"` to <script setup>
+Card.vue:9:6: <Veiw> names nothing: did you mean <View>?
+```
+
+The names come from the declarations NSH writes for the app in `.nsh/types`, for its nsh version and its nshm, so they include an nshm's components too. NSH writes them the first time it builds or checks the app; until then the error only says to import the tag.
+
+`nsh-vue check` type-checks the app: it builds, runs `nsh check` and shows each error in a compiled file at its line and column in the `.vue` file. It runs the `nsh` on the path, or `$NSH`. An error in code the compiler writes around yours keeps its `.tsx` position: the imports it adds, and the component's props type, into which it copies `defineProps<T>()`'s `T` (a typo in `T` is reported in the `.tsx`).
+
+```
+Card.vue(13,28): error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.
+Parent.vue(7,6): error TS2322: Type 'number' is not assignable to type 'string'.
+```
+
+It checks every `lang="ts"` component like the rest of the app: the script, the template's expressions, the props a parent passes (`defineProps<T>()`'s `T`), and the props and events given to NSH's components. Without a type argument (`defineProps(["title"])`), a component takes any props. A JavaScript component is not checked, so a prop or event that an NSH component does not have passes there unnoticed.
 
 A named slot is a prop of the same name, as it is in NSH: do not give a slot the name of a prop.
 

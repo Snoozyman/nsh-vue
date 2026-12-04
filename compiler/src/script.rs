@@ -74,6 +74,51 @@ const REACTIVE_FUNCTIONS: &[&str] = &["reactive"];
 const VUE: &str = "vue";
 pub(crate) const RUNTIME: &str = "nsh-vue";
 
+/// What `nsh-vue` (`runtime/index.ts`) exports to apps: what an import
+/// from `"vue"` can name. A test keeps it the runtime's.
+pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
+    "ComputedRef",
+    "MaybeRefOrGetter",
+    "OnCleanup",
+    "Ref",
+    "WatchOptions",
+    "WatchStopHandle",
+    "computed",
+    "isReactive",
+    "isRef",
+    "onBeforeUnmount",
+    "onMounted",
+    "onUnmounted",
+    "reactive",
+    "ref",
+    "shallowRef",
+    "toRaw",
+    "toRef",
+    "toRefs",
+    "toValue",
+    "unref",
+    "watch",
+    "watchEffect",
+];
+
+/// Why a name of Vue's that nsh-vue does not have is not needed, where
+/// there is a way without it.
+fn missing_hint(name: &str) -> &'static str {
+    match name {
+        "provide" | "inject" => ": pass the value down as a prop",
+        "useSlots" => {
+            ": a slot is a prop of the component (`children`, or the slot's name), which `<slot>` shows"
+        }
+        "useAttrs" => {
+            ": NSH components have no fallthrough attributes; declare each prop with defineProps"
+        }
+        "h" | "defineComponent" | "createApp" => {
+            ": write the component as a .vue file, and mount the app in App.tsx"
+        }
+        _ => "",
+    }
+}
+
 /// Reads the script `block` of `source`: `<script setup>` when `setup`.
 pub(crate) fn read(source: &str, block: &Block, setup: bool) -> Result<Script, Vec<Diagnostic>> {
     let base = block.start;
@@ -161,6 +206,16 @@ impl Reader<'_> {
                         && from == RUNTIME
                         && let ModuleExportName::IdentifierName(imported) = &s.imported
                     {
+                        let name = imported.name.as_str();
+                        if !RUNTIME_EXPORTS.contains(&name) {
+                            self.error(
+                                s.span,
+                                format!(
+                                    "`{name}` is Vue's, and nsh-vue does not have it{}",
+                                    missing_hint(name)
+                                ),
+                            );
+                        }
                         if REF_FUNCTIONS.contains(&imported.name.as_str()) {
                             self.ref_functions.insert(local.clone());
                         } else if REACTIVE_FUNCTIONS.contains(&imported.name.as_str()) {
@@ -237,9 +292,13 @@ impl Reader<'_> {
                             }
                             self.edits.push((s.span, Some(String::new())));
                         }
-                        "defineEmits" | "defineOptions" | "defineExpose" | "defineSlots" => {
+                        "defineEmits" | "defineOptions" | "defineSlots" => {
                             self.edits.push((s.span, Some(String::new())));
                         }
+                        "defineExpose" => self.error(
+                            call.span,
+                            "defineExpose() is not supported: nsh-vue gives a parent no handle on a child component; pass props down and emit events up",
+                        ),
                         "defineModel" => self.error(
                             call.span,
                             "give defineModel() a name: `const model = defineModel()`",
@@ -494,6 +553,53 @@ mod tests {
 
     fn body(script: &Script) -> String {
         script.body.iter().map(|(_, t)| t.as_str()).collect()
+    }
+
+    #[test]
+    fn runtime_exports_are_the_runtime_s() {
+        let runtime = include_str!("../../runtime/index.ts");
+        let mut exported: Vec<&str> = runtime
+            .lines()
+            .filter_map(|l| {
+                let rest = l.strip_prefix("export ")?;
+                let rest = rest.strip_prefix("declare ").unwrap_or(rest);
+                let (_, rest) = rest.split_once(' ')?;
+                let name = rest
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()?;
+                (!name.starts_with("__")).then_some(name)
+            })
+            .collect();
+        exported.sort_unstable();
+        exported.dedup();
+        let mut listed = RUNTIME_EXPORTS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, exported);
+    }
+
+    #[test]
+    fn what_nsh_vue_does_not_have_is_an_error() {
+        let errors =
+            read_setup("\nimport { ref, nextTick, provide } from 'vue'\ndefineExpose({ a: 1 })\n")
+                .unwrap_err();
+        let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+        assert!(
+            messages.contains(&"`nextTick` is Vue's, and nsh-vue does not have it"),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(
+                &"`provide` is Vue's, and nsh-vue does not have it: pass the value down as a prop"
+            ),
+            "{messages:?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.starts_with("defineExpose() is not supported")),
+            "{messages:?}"
+        );
+        assert_eq!(errors.len(), 3, "{messages:?}");
     }
 
     #[test]

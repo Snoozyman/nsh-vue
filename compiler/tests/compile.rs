@@ -71,17 +71,17 @@ fn models_and_events() {
     let code = panel();
     // NSH's controls: their prop and `onChange({ prop })`.
     assert!(code.contains(
-        "value={name.value} onChange={($event) => {\nname.value = $event.value.trim()\n}}"
+        "value={name.value} onChange={($event) => { name.value = $event.value.trim()\n}}"
     ));
     assert!(code.contains(
-        "<Switch checked={loud.value} onChange={($event) => {\nloud.value = $event.checked\n}} />"
+        "<Switch checked={loud.value} onChange={($event) => { loud.value = $event.checked\n}} />"
     ));
     // A .vue component: Vue's `modelValue` and `onUpdate…`.
     assert!(code.contains(
-        "modelValue={name.value} onUpdateModelValue={($event) => {\nname.value = $event\n}}"
+        "modelValue={name.value} onUpdateModelValue={($event) => { name.value = $event\n}}"
     ));
     assert!(code.contains("open={open.value} onUpdateOpen="));
-    assert!(code.contains("onClose={() => {\nemit('close')\n}}"));
+    assert!(code.contains("onClose={() => { emit('close')\n}}"));
     assert!(code.contains("ref={(el) => (input.value = el)}"));
 }
 
@@ -237,4 +237,168 @@ fn a_component_renders_itself_by_its_name() {
 fn void_elements_need_no_end_tag() {
     let errors = refuse("<template><input></template>");
     assert!(errors.contains("<input> is a browser element"), "{errors}");
+}
+
+/// Where `needle` (the `nth` one) is in `code`, as a 0-based line and
+/// UTF-16 column.
+fn position(code: &str, needle: &str, nth: usize) -> (u32, u32) {
+    let at = code.match_indices(needle).nth(nth).expect(needle).0;
+    let line = code[..at].matches('\n').count() as u32;
+    let start = code[..at].rfind('\n').map_or(0, |i| i + 1);
+    (line, code[start..at].encode_utf16().count() as u32)
+}
+
+#[test]
+fn positions_map_back_to_the_vue_file() {
+    let source = "<script setup lang=\"ts\">
+import { Text, View } from \"nsh\"
+import { Button } from \"nsh/base\"
+import { ref } from \"nsh-vue\"
+
+const props = defineProps<{ title: string }>()
+const count = ref(0)
+const bad: number = \"x\"
+</script>
+
+<template>
+  <View>
+    <Text>{{ count.toFixed(\"a\") }}</Text>
+    <Button
+      class=\"p-2\"
+      :disabled=\"count.nope\"
+      @press=\"count = 'str'\"
+    ><Text>Add</Text></Button>
+    <Text>{{
+      props.title.nope
+    }}</Text>
+  </View>
+</template>
+";
+    let compiled = nsh_vue::compile(source, "Card.vue").unwrap();
+    let code = &compiled.code;
+    let back = |needle: &str, nth: usize| {
+        let (line, column) = position(code, needle, nth);
+        compiled
+            .original(source, line, column)
+            .map(|(l, c)| (l + 1, c + 1))
+    };
+    // As `nsh check` reports them, 1-based: the script, an interpolation
+    // (after `count` became `count.value`), a prop, a handler, a prop's name
+    // and a line of a multi-line expression.
+    assert_eq!(back("bad", 0), Some((8, 7)));
+    assert_eq!(back("\"a\"", 0), Some((13, 28)));
+    assert_eq!(back("nope", 0), Some((16, 24)));
+    assert_eq!(back("count.value = 'str'", 0), Some((17, 15)));
+    assert_eq!(back("disabled", 0), Some((16, 8)));
+    assert_eq!(back("nope", 1), Some((20, 19)));
+    // The compiler's own code has no place in the .vue file.
+    assert_eq!(back("export default function", 0), None);
+}
+
+#[test]
+fn unknown_tags_name_the_import_or_the_typo() {
+    let components = nsh_vue::Components::from_declarations([
+        (
+            "nsh",
+            "export declare function View(props: ViewProps): JSX.Element;\n",
+        ),
+        (
+            "nsh/base",
+            "export declare const Button: ((props: ButtonProps) => JSX.Element);\n\
+             export declare const DatePicker: ((props: DatePickerProps) => JSX.Element);\n",
+        ),
+    ]);
+    let source = "<script setup>
+import { View } from \"nsh\"
+import Card from \"./Card.vue\"
+</script>
+
+<template>
+  <View>
+    <Button />
+    <Veiw />
+    <Crad />
+    <date-picker />
+    <Sidebar />
+  </View>
+</template>
+";
+    let errors = match nsh_vue::compile_with(source, "Bad.vue", Some(&components)) {
+        Ok(c) => panic!("compiled:\n{}", c.code),
+        Err(e) => nsh_vue::render(source, "Bad.vue", &e),
+    };
+    for expected in [
+        "Bad.vue:8:6: <Button> is not imported: add `import { Button } from \"nsh/base\"` to <script setup>",
+        "Bad.vue:9:6: <Veiw> names nothing: did you mean <View>?",
+        "Bad.vue:10:6: <Crad> names nothing: did you mean <Card>?",
+        "Bad.vue:11:6: <date-picker> is not imported: add `import { DatePicker } from \"nsh/base\"` to <script setup>",
+        "Bad.vue:12:6: <Sidebar> names nothing: no NSH component has that name",
+    ] {
+        assert!(errors.contains(expected), "{expected}\n{errors}");
+    }
+}
+
+#[test]
+fn vue_instance_properties_are_errors() {
+    let errors = refuse(
+        "<script setup>\nimport { Text } from \"nsh\"\n</script>\n<template><Text>{{ $attrs.x }}</Text></template>\n",
+    );
+    assert!(
+        errors.contains("`$attrs` is not supported: NSH components have no fallthrough attributes"),
+        "{errors}"
+    );
+    let errors = refuse(
+        "<script setup>\nimport { Text } from \"nsh\"\n</script>\n<template><Text>{{ $refs.a }}</Text></template>\n",
+    );
+    assert!(
+        errors.contains("`$refs` is not supported: declare `const el = ref()`"),
+        "{errors}"
+    );
+}
+
+#[test]
+fn positions_after_multi_line_macros_and_in_class_and_text() {
+    let source = "<script setup lang=\"ts\">
+import { Text, View } from \"nsh\"
+
+const props = withDefaults(defineProps<{
+  title: string
+  tone?: string
+}>(), {
+  tone: \"plain\",
+})
+const late: number = \"x\"
+</script>
+
+<template>
+  <View
+    :class=\"props.tone.nope\"
+    class=\"p-2\"
+  >
+    <Text v-text=\"props.title.gone\" />
+  </View>
+</template>
+";
+    let compiled = nsh_vue::compile(source, "Card.vue").unwrap();
+    let code = &compiled.code;
+    let back = |needle: &str| {
+        let (line, column) = position(code, needle, 0);
+        compiled
+            .original(source, line, column)
+            .map(|(l, c)| (l + 1, c + 1))
+    };
+    assert_eq!(back("late"), Some((10, 7)));
+    assert_eq!(back("nope"), Some((15, 24)));
+    assert_eq!(back("gone"), Some((18, 31)));
+}
+
+#[test]
+fn a_ref_on_a_vue_component_is_an_error() {
+    let errors = refuse(
+        "<script setup>\nimport { ref } from \"vue\"\nimport Card from \"./Card.vue\"\nconst card = ref()\n</script>\n<template><Card ref=\"card\" /></template>\n",
+    );
+    assert!(
+        errors.contains("Bad.vue:6:17: `ref` on a .vue component is not supported"),
+        "{errors}"
+    );
 }

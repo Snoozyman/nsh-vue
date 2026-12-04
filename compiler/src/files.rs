@@ -27,11 +27,15 @@ pub enum Outcome {
 
 /// Compiles the `.vue` file at `vue` to its `.tsx`. Errors are
 /// `file:line:column: message` lines, the file named by `shown`.
-pub fn compile_file(vue: &Path, shown: &str) -> Result<Outcome, String> {
+pub fn compile_file(
+    vue: &Path,
+    shown: &str,
+    components: Option<&crate::Components>,
+) -> Result<Outcome, String> {
     let source =
         std::fs::read_to_string(vue).map_err(|e| format!("{shown}: cannot read it: {e}\n"))?;
-    let compiled =
-        crate::compile(&source, shown).map_err(|errors| crate::render(&source, shown, &errors))?;
+    let compiled = crate::compile_with(&source, shown, components)
+        .map_err(|errors| crate::render(&source, shown, &errors))?;
     let out = output_of(vue);
     match std::fs::read_to_string(&out) {
         Ok(existing) if existing == compiled.code => return Ok(Outcome::Unchanged),
@@ -108,16 +112,16 @@ mod tests {
         let vue = d.join("Row.vue");
         std::fs::write(&vue, ROW).unwrap();
         assert_eq!(
-            compile_file(&vue, "Row.vue"),
+            compile_file(&vue, "Row.vue", None),
             Ok(Outcome::Written(d.join("Row.tsx")))
         );
         assert!(is_generated(&d.join("Row.tsx")));
-        assert_eq!(compile_file(&vue, "Row.vue"), Ok(Outcome::Unchanged));
+        assert_eq!(compile_file(&vue, "Row.vue", None), Ok(Outcome::Unchanged));
 
         let other = d.join("Card.vue");
         std::fs::write(&other, ROW).unwrap();
         std::fs::write(d.join("Card.tsx"), "export default 1;\n").unwrap();
-        let error = compile_file(&other, "Card.vue").unwrap_err();
+        let error = compile_file(&other, "Card.vue", None).unwrap_err();
         assert!(error.contains("was not written by nsh-vue"), "{error}");
         assert_eq!(
             std::fs::read_to_string(d.join("Card.tsx")).unwrap(),

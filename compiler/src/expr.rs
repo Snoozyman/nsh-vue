@@ -49,6 +49,14 @@ impl Scope<'_> {
 #[derive(Debug, Default)]
 pub(crate) struct Rewritten {
     pub code: String,
+    /// Where the expression's own text starts: bytes into `code` (after a
+    /// handler's `() => { `), and bytes into the expression (after the
+    /// whitespace a value's trimming dropped).
+    pub code_start: usize,
+    pub expr_start: usize,
+    /// (offset in `code` where a rewrite ends, how many bytes longer it
+    /// made the code): `count` read as `count.value` is 6.
+    pub shifts: Vec<(usize, isize)>,
     /// The `nsh-vue` helpers it calls.
     pub helpers: BTreeSet<&'static str>,
     /// It calls `$emit`.
@@ -119,12 +127,14 @@ pub(crate) fn rewrite(
         return Err(Diagnostic::new(offset, "an empty expression"));
     }
     let statements = mode == Mode::Handler && !is_function_value(expr);
+    // A handler's statements start on the line of `=> {`, so its lines stay
+    // the template's lines (errors map back by line).
     let (prefix, suffix) = if statements && uses_event(expr) {
-        ("($event) => {\n", "\n}")
+        ("($event) => { ", "\n}")
     } else if statements {
         // No `$event` parameter where it is not read, so the handler fits
         // an event that passes none (`onPress: () => void`).
-        ("() => {\n", "\n}")
+        ("() => { ", "\n}")
     } else {
         ("(", "\n)")
     };
@@ -201,6 +211,26 @@ pub(crate) fn rewrite(
                         ));
                     }
                     _ if GLOBALS.contains(&name) => None,
+                    // Vue's other instance properties: NSH components have no
+                    // instance to read them from.
+                    _ if name.starts_with('$') => {
+                        let instead = match name {
+                            "$attrs" => {
+                                ": NSH components have no fallthrough attributes; declare each prop with defineProps"
+                            }
+                            "$slots" => {
+                                ": a slot is a prop of the component (`children`, or the slot's name), which `<slot>` shows"
+                            }
+                            "$refs" | "$el" => {
+                                ": declare `const el = ref()` and write `ref=\"el\"` on the element"
+                            }
+                            _ => "",
+                        };
+                        return Err(Diagnostic::new(
+                            at,
+                            format!("`{name}` is not supported{instead}"),
+                        ));
+                    }
                     _ => {
                         if write {
                             return Err(Diagnostic::new(
@@ -229,18 +259,36 @@ pub(crate) fn rewrite(
             edits.push((start, end, replacement));
         }
     }
-    edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
-    let mut code = wrapped;
-    for (start, end, replacement) in edits {
-        code.replace_range(start..end, &replacement);
+    // Where each edit ends in the rewritten text, and by how much it is
+    // longer than what it replaced: what a column after it is off by.
+    edits.sort_by_key(|(start, ..)| *start);
+    let mut grown = 0isize;
+    let mut shifts: Vec<(usize, isize)> = Vec::new();
+    for (start, end, replacement) in &edits {
+        let delta = replacement.len() as isize - (end - start) as isize;
+        grown += delta;
+        shifts.push(((*end as isize + grown) as usize, delta));
     }
-    out.code = if statements {
-        code
+    let mut code = wrapped;
+    for (start, end, replacement) in edits.iter().rev() {
+        code.replace_range(*start..*end, replacement);
+    }
+    if statements {
+        out.code = code;
+        out.code_start = prefix.len();
+        out.shifts = shifts;
     } else {
         // The parentheses go; the line break before the closing one stays
         // out of the way of a `//` comment in the expression.
-        code[1..code.len() - 2].trim().to_owned()
-    };
+        let inner = &code[1..code.len() - 2];
+        let lead = 1 + inner.len() - inner.trim_start().len();
+        out.code = inner.trim().to_owned();
+        out.expr_start = expr.len() - expr.trim_start().len();
+        out.shifts = shifts
+            .into_iter()
+            .map(|(at, delta)| (at.saturating_sub(lead), delta))
+            .collect();
+    }
     Ok(out)
 }
 
@@ -320,10 +368,10 @@ mod tests {
             run("() => add(count)", Mode::Handler),
             "() => add(count.value)"
         );
-        assert_eq!(run("count++", Mode::Handler), "() => {\ncount.value++\n}");
+        assert_eq!(run("count++", Mode::Handler), "() => { count.value++\n}");
         assert_eq!(
             run("count = $event.value", Mode::Handler),
-            "($event) => {\ncount.value = $event.value\n}"
+            "($event) => { count.value = $event.value\n}"
         );
     }
 

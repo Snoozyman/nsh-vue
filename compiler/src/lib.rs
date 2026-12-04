@@ -17,12 +17,16 @@
 //! change. There is no virtual DOM and no Vue runtime; refs are NSH signals
 //! (the `nsh-vue` module, `runtime/index.ts`).
 
+pub mod check;
 mod codegen;
+pub mod components;
 mod expr;
 pub mod files;
 mod script;
 mod sfc;
 mod template;
+
+pub use components::Components;
 
 /// The first line of every file nsh-vue writes. [`files`] overwrites and
 /// removes only files that start with it.
@@ -37,6 +41,72 @@ pub struct Compiled {
     pub code: String,
     /// The source map of `code` to the `.vue` file, as JSON.
     pub map: String,
+    marks: Vec<codegen::Mark>,
+    shifts: Vec<(usize, isize)>,
+}
+
+impl Compiled {
+    /// Where the 0-based `line` and UTF-16 `column` of [`Compiled::code`]
+    /// come from in `source`, the `.vue` file: its 0-based line and column.
+    /// `None` for the compiler's own code (the props type, with the
+    /// `defineProps<T>()` type copied into it, and the imports it adds),
+    /// which has no place in the `.vue` file.
+    ///
+    /// In an expression the compiler rewrote (`count` read as
+    /// `count.value`), the column is the source's: the rewrites before it
+    /// on its line are taken off.
+    pub fn original(&self, source: &str, line: u32, column: u32) -> Option<(u32, u32)> {
+        let offset = offset_of(&self.code, line, column)?;
+        let mark = self
+            .marks
+            .iter()
+            .filter(|m| m.generated <= offset)
+            .max_by_key(|m| m.generated)?;
+        let from = mark.source?;
+        let between = &self.code[mark.generated..offset];
+        let breaks = between.matches('\n').count() as u32;
+        let line_start = self.code[..offset].rfind('\n').map_or(0, |i| i + 1);
+        let grown: isize = self
+            .shifts
+            .iter()
+            .filter(|(at, _)| (mark.generated.max(line_start)..=offset).contains(at))
+            .map(|(_, delta)| delta)
+            .sum();
+        let (from_line, from_column) = line_column(source, from);
+        let column = if breaks == 0 {
+            from_column + between.encode_utf16().count() as u32
+        } else if mark.lines {
+            // Text copied with its line breaks keeps the source's columns.
+            column
+        } else {
+            // A mark of one place (an element) says nothing of the lines
+            // after it.
+            return None;
+        };
+        Some((
+            from_line + breaks,
+            column.saturating_add_signed(-grown as i32),
+        ))
+    }
+}
+
+/// The byte offset of the 0-based `line` and UTF-16 `column` of `text`.
+fn offset_of(text: &str, line: u32, column: u32) -> Option<usize> {
+    let start = if line == 0 {
+        0
+    } else {
+        text.match_indices('\n').nth(line as usize - 1)?.0 + 1
+    };
+    let rest = &text[start..];
+    let end = rest.find('\n').unwrap_or(rest.len());
+    let mut units = 0;
+    for (i, c) in rest[..end].char_indices() {
+        if units >= column {
+            return Some(start + i);
+        }
+        units += c.len_utf16() as u32;
+    }
+    Some(start + end)
 }
 
 /// A problem in a `.vue` file, at a byte offset of it.
@@ -58,9 +128,20 @@ impl Diagnostic {
 /// Compiles `source`, the `.vue` file named `filename` (as errors and the
 /// source map name it).
 pub fn compile(source: &str, filename: &str) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_with(source, filename, None)
+}
+
+/// [`compile`], with the app's [`Components`]: an unknown tag's error then
+/// names the import it needs, or the component it is a typo of. The code is
+/// the same either way.
+pub fn compile_with(
+    source: &str,
+    filename: &str,
+    components: Option<&Components>,
+) -> Result<Compiled, Vec<Diagnostic>> {
     let sfc = sfc::parse(source)?;
     let name = component_name(filename);
-    codegen::generate(source, filename, &name, &sfc)
+    codegen::generate(source, filename, &name, &sfc, components)
 }
 
 /// The errors of `diagnostics` as `file:line:column: message` lines, the

@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::{
-    Compiled, Diagnostic,
+    Compiled, Components, Diagnostic,
     expr::{self, Local, Mode, Scope},
     script::{self, Kind, Script},
     sfc::Sfc,
@@ -15,8 +15,10 @@ use crate::{
 #[derive(Debug, Default)]
 struct Out {
     code: String,
-    /// (offset in `code`, offset in the `.vue` file).
-    marks: Vec<(usize, usize)>,
+    marks: Vec<Mark>,
+    /// (offset in `code` where a rewrite in an expression ends, how many
+    /// bytes longer it made the code than the source).
+    shifts: Vec<(usize, isize)>,
 }
 
 impl Out {
@@ -24,34 +26,104 @@ impl Out {
         self.code.push_str(text);
     }
 
+    /// What is written next starts at `source`, on its line.
     fn mark(&mut self, source: usize) {
-        self.marks.push((self.code.len(), source));
+        self.marks.push(Mark {
+            generated: self.code.len(),
+            source: Some(source),
+            lines: false,
+        });
+    }
+
+    /// What is written next is the source text at `source` (an expression,
+    /// rewritten in place), its line breaks where the source has them.
+    fn mark_copy(&mut self, source: usize) {
+        self.marks.push(Mark {
+            generated: self.code.len(),
+            source: Some(source),
+            lines: true,
+        });
+    }
+
+    /// What is written next is the compiler's own, from nowhere in the
+    /// source.
+    fn end(&mut self) {
+        self.marks.push(Mark {
+            generated: self.code.len(),
+            source: None,
+            lines: false,
+        });
     }
 
     /// `text`, copied from `source` (its offset) or made by the compiler
     /// (`None`): each of its lines is marked as the line it comes from.
     fn piece(&mut self, source: Option<usize>, text: &str) {
         let Some(source) = source else {
+            self.end();
             self.push(text);
             return;
         };
-        self.mark(source);
+        self.mark_copy(source);
         let mut at = 0;
         for line in text.split_inclusive('\n') {
             self.push(line);
             at += line.len();
             if at < text.len() {
-                self.mark(source + at);
+                self.mark_copy(source + at);
             }
         }
+        self.end();
+    }
+
+    /// A rewritten expression, marked where its own text starts, followed
+    /// by the compiler's own text.
+    fn expression(&mut self, e: &Expr) {
+        let start = self.code.len();
+        self.push(&e.code[..e.code_start]);
+        self.mark_copy(e.source);
+        self.push(&e.code[e.code_start..]);
+        self.end();
+        self.shifts
+            .extend(e.shifts.iter().map(|(at, delta)| (start + at, *delta)));
     }
 
     fn append(&mut self, other: Out) {
         let shift = self.code.len();
-        self.marks
-            .extend(other.marks.into_iter().map(|(g, s)| (g + shift, s)));
+        self.marks.extend(other.marks.into_iter().map(|m| Mark {
+            generated: m.generated + shift,
+            ..m
+        }));
+        self.shifts
+            .extend(other.shifts.into_iter().map(|(at, d)| (at + shift, d)));
         self.code.push_str(&other.code);
     }
+}
+
+/// The error of a `ref` on a component of a `.vue` file.
+const REF_ON_COMPONENT: &str = "`ref` on a .vue component is not supported: nsh-vue gives a parent no handle on a child component; pass props down and emit events up";
+
+/// A template expression, rewritten.
+struct Expr {
+    code: String,
+    /// The offset in the `.vue` file of its first character of its own.
+    source: usize,
+    /// The byte of `code` that is that character (after a handler's
+    /// `() => { `).
+    code_start: usize,
+    /// Its rewrites, as [`Out::shifts`] counts them in `code`.
+    shifts: Vec<(usize, isize)>,
+}
+
+/// Where generated code from an offset on comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Mark {
+    /// The offset in the generated code.
+    pub(crate) generated: usize,
+    /// The offset in the `.vue` file; `None` for the compiler's own code.
+    pub(crate) source: Option<usize>,
+    /// Whether the code is copied with its line breaks, so that a line
+    /// further on is as many lines further on in the source.
+    pub(crate) lines: bool,
 }
 
 /// One thing a list of children shows: a node, or a `v-if` chain.
@@ -70,6 +142,8 @@ struct Gen {
     slots: BTreeSet<String>,
     out: Out,
     errors: Vec<Diagnostic>,
+    /// The components the app can import, when NSH has declared them.
+    components: Option<Components>,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -104,6 +178,7 @@ pub(crate) fn generate(
     filename: &str,
     name: &str,
     sfc: &Sfc,
+    components: Option<&Components>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let module = match &sfc.script {
         Some(block) => Some(script::read(source, block, false)?),
@@ -146,6 +221,7 @@ pub(crate) fn generate(
         slots: BTreeSet::new(),
         out: Out::default(),
         errors: Vec::new(),
+        components: components.cloned(),
     };
     let units = g.units(&nodes);
     g.expression(&units, "    ");
@@ -211,21 +287,59 @@ pub(crate) fn generate(
     }
     out.push("\n  return (\n");
     out.append(template);
+    out.end();
     out.push("\n  );\n});\n}\n");
 
     let map = source_map(source, filename, &out);
     Ok(Compiled {
         code: out.code,
         map,
+        marks: out.marks,
+        shifts: out.shifts,
     })
 }
 
 impl Gen {
+    /// What to say of the tag `tag` (`root`, PascalCase), which names
+    /// nothing in scope: the import that brings it, or what it is a typo of.
+    fn unknown_tag(&self, tag: &str, root: &str) -> String {
+        let Some(components) = &self.components else {
+            return format!(
+                "<{tag}> is not imported: import {root} in <script setup> (View and Text come from \"nsh\", controls from \"nsh/base\", components from their .vue files)"
+            );
+        };
+        if let Some(import) = components.import_line(root) {
+            return format!("<{tag}> is not imported: add {import} to <script setup>");
+        }
+        // A typo of something in scope, or of a component to import.
+        let in_scope = self
+            .bindings
+            .keys()
+            .map(String::as_str)
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase()));
+        if let Some(near) = crate::components::nearest(root, in_scope) {
+            return format!("<{tag}> names nothing: did you mean <{near}>?");
+        }
+        if let Some(near) = components.nearest(root) {
+            let import = components.import_line(near).unwrap_or_default();
+            return format!("<{tag}> names nothing: did you mean <{near}>? ({import})");
+        }
+        format!(
+            "<{tag}> names nothing: no NSH component has that name; import a component of your own from its .vue file"
+        )
+    }
+
     fn error(&mut self, offset: usize, message: impl Into<String>) {
         self.errors.push(Diagnostic::new(offset, message));
     }
 
     fn scope_rewrite(&mut self, expr: &str, offset: usize, mode: Mode) -> Option<String> {
+        self.rewrite_at(expr, offset, mode).map(|e| e.code)
+    }
+
+    /// `expr` (at `offset` of the `.vue` file) rewritten, with where its
+    /// own text starts, to write it with [`Out::expression`].
+    fn rewrite_at(&mut self, expr: &str, offset: usize, mode: Mode) -> Option<Expr> {
         let scope = Scope {
             bindings: &self.bindings,
             locals: &self.locals,
@@ -234,7 +348,12 @@ impl Gen {
             Ok(r) => {
                 self.helpers.extend(r.helpers);
                 self.emits |= r.emits;
-                Some(r.code)
+                Some(Expr {
+                    source: offset + r.expr_start,
+                    code_start: r.code_start,
+                    code: r.code,
+                    shifts: r.shifts,
+                })
             }
             Err(e) => {
                 self.errors.push(e);
@@ -245,11 +364,16 @@ impl Gen {
 
     /// `expr` of the attribute `attr`, rewritten.
     fn attr_expr(&mut self, attr: &template::Attr, mode: Mode) -> Option<String> {
+        self.attr_expr_at(attr, mode).map(|e| e.code)
+    }
+
+    /// `expr` of the attribute `attr`, rewritten, with where it comes from.
+    fn attr_expr_at(&mut self, attr: &template::Attr, mode: Mode) -> Option<Expr> {
         let Some(value) = &attr.value else {
             self.error(attr.name_offset, format!("`{}` needs a value", attr.name));
             return None;
         };
-        self.scope_rewrite(value, attr.value_offset, mode)
+        self.rewrite_at(value, attr.value_offset, mode)
     }
 
     /// The children of a list, `v-if` chains gathered.
@@ -350,12 +474,14 @@ impl Gen {
                 }
             }
             Unit::Node(Node::Interpolation { expr, offset }) => {
-                if let Some(code) = self.scope_rewrite(expr, *offset, Mode::Value) {
+                if let Some(e) = self.rewrite_at(expr, *offset, Mode::Value) {
                     // Shown as Vue shows it: `true`, a list or an object as JSON,
                     // nothing for null.
                     self.helpers.insert("__str");
                     self.out.mark(*offset);
-                    self.out.push(&format!("{{__str({code})}}"));
+                    self.out.push("{__str(");
+                    self.out.expression(&e);
+                    self.out.push(")}");
                 }
             }
         }
@@ -368,11 +494,13 @@ impl Gen {
             .directive("if")
             .or_else(|| first.directive("else-if"))
             .expect("a chain starts with a condition");
-        let Some(when) = self.attr_expr(condition, Mode::Value) else {
+        let Some(when) = self.attr_expr_at(condition, Mode::Value) else {
             return;
         };
         self.out.mark(first.offset);
-        self.out.push(&format!("<If when={{{when}}}"));
+        self.out.push("<If when={");
+        self.out.expression(&when);
+        self.out.push("}");
         if let Some(next) = rest.first() {
             self.out.push(" else={");
             if next.directive("else").is_some() {
@@ -427,12 +555,14 @@ impl Gen {
                 );
             }
         }
-        let Some(list) = self.scope_rewrite(list, attr.value_offset + list_at, Mode::Value) else {
+        let Some(list) = self.rewrite_at(list, attr.value_offset + list_at, Mode::Value) else {
             return;
         };
         self.helpers.insert("__list");
         self.out.mark(e.offset);
-        self.out.push(&format!("<Each of={{__list({list})}}"));
+        self.out.push("<Each of={__list(");
+        self.out.expression(&list);
+        self.out.push(")}");
         if let Some(key) = e
             .attrs
             .iter()
@@ -489,19 +619,14 @@ impl Gen {
         let tag = pascal(&e.tag);
         let root = tag.split('.').next().unwrap_or_default();
         if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each") {
-            let message = match html_element(
-                &e.tag,
-                e.attr("type").and_then(|a| a.value.as_deref()),
-            ) {
-                Some(instead) => format!(
-                    "<{}> is a browser element, which NSH does not have: {instead}",
-                    e.tag
-                ),
-                None => format!(
-                    "<{}> is not imported: import {root} in <script setup> (View and Text come from \"nsh\", controls from \"nsh/base\", components from their .vue files)",
-                    e.tag
-                ),
-            };
+            let message =
+                match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
+                    Some(instead) => format!(
+                        "<{}> is a browser element, which NSH does not have: {instead}",
+                        e.tag
+                    ),
+                    None => self.unknown_tag(&e.tag, root),
+                };
             self.error(e.offset + 1, message);
             return;
         }
@@ -509,11 +634,14 @@ impl Gen {
             .imports
             .get(root)
             .is_some_and(|m| m == "nsh" || m.starts_with("nsh/"));
+        // A component of a .vue file takes no `ref`: it would be a prop the
+        // component never reads, and the parent's ref would stay empty.
+        let vue_component = self.imports.get(root).is_some_and(|m| m.ends_with(".vue"));
         self.out.mark(e.offset);
         self.out.push(&format!("<{tag}"));
         let mut static_class: Option<String> = None;
-        let mut dynamic_class: Option<String> = None;
-        let mut text_child: Option<String> = None;
+        let mut dynamic_class: Option<Expr> = None;
+        let mut text_child: Option<Expr> = None;
         let mut slot_params: Option<(&template::Attr, Option<&str>)> = None;
         // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
         // checkbox, whether an array holds the value; a radio, whether the
@@ -541,15 +669,21 @@ impl Gen {
                         attr.name_offset,
                         "a style string is not supported: bind an object, `:style=\"{ opacity: 0.5 }\"`, or use classes",
                     ),
+                    "ref" if vue_component => self.error(attr.name_offset, REF_ON_COMPONENT),
                     "ref" => self.template_ref(attr),
                     "key" | "is" => self.error(
                         attr.name_offset,
                         format!("`{}` is not supported here", attr.name),
                     ),
-                    name => match &attr.value {
-                        Some(v) => self.out.push(&format!(" {}={{{}}}", camel(name), json(v))),
-                        None => self.out.push(&format!(" {}", camel(name))),
-                    },
+                    name => {
+                        self.out.push(" ");
+                        self.out.mark(attr.prop_offset());
+                        match &attr.value {
+                            Some(v) => self.out.push(&format!("{}={{{}}}", camel(name), json(v))),
+                            None => self.out.push(&camel(name)),
+                        }
+                        self.out.end();
+                    }
                 },
                 Some(("if" | "else-if" | "else" | "for", None, _)) => {}
                 Some(("bind", Some("key"), _)) => {
@@ -569,18 +703,34 @@ impl Gen {
                         self.error(attr.name_offset, "dynamic prop names are not supported");
                         continue;
                     }
-                    let Some(value) = self.attr_expr(attr, Mode::Value) else {
+                    if arg == "ref" && vue_component {
+                        self.error(attr.name_offset, REF_ON_COMPONENT);
+                        continue;
+                    }
+                    let Some(value) = self.attr_expr_at(attr, Mode::Value) else {
                         continue;
                     };
-                    match arg {
-                        "class" => dynamic_class = Some(value),
-                        "ref" => self.out.push(&format!(" ref={{{value}}}")),
-                        _ => self.out.push(&format!(" {}={{{value}}}", camel(arg))),
-                    }
+                    let prop = match arg {
+                        "class" => {
+                            dynamic_class = Some(value);
+                            continue;
+                        }
+                        "ref" => "ref".to_owned(),
+                        _ => camel(arg),
+                    };
+                    self.out.push(" ");
+                    self.out.mark(attr.prop_offset());
+                    self.out.push(&format!("{prop}={{"));
+                    self.out.expression(&value);
+                    self.out.push("}");
                 }
                 Some(("bind", None, _)) => {
-                    if let Some(value) = self.attr_expr(attr, Mode::Value) {
-                        self.out.push(&format!(" {{...{value}}}"));
+                    if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
+                        self.out.push(" ");
+                        self.out.mark(attr.name_offset);
+                        self.out.push("{...");
+                        self.out.expression(&value);
+                        self.out.push("}");
                     }
                 }
                 Some(("on", Some(event), modifiers)) => {
@@ -598,17 +748,24 @@ impl Gen {
                         );
                         continue;
                     }
-                    if let Some(handler) = self.attr_expr(attr, Mode::Handler) {
-                        self.out
-                            .push(&format!(" {}={{{handler}}}", handler_name(event)));
+                    if let Some(handler) = self.attr_expr_at(attr, Mode::Handler) {
+                        self.out.push(" ");
+                        self.out.mark(attr.prop_offset());
+                        self.out.push(&format!("{}={{", handler_name(event)));
+                        self.out.expression(&handler);
+                        self.out.push("}");
                     }
                 }
                 Some(("on", None, _)) => {
                     self.error(attr.name_offset, "`v-on` with an object is not supported: name each event")
                 }
-                Some(("model", arg, modifiers)) => self.model(attr, arg, &modifiers, &tag, nsh_control, choice.as_deref()),
+                Some(("model", arg, modifiers)) => {
+                    self.out.mark(attr.name_offset);
+                    self.model(attr, arg, &modifiers, &tag, nsh_control, choice.as_deref());
+                    self.out.end();
+                }
                 Some(("slot", arg, _)) => slot_params = Some((attr, arg)),
-                Some(("text", None, _)) => text_child = self.attr_expr(attr, Mode::Value),
+                Some(("text", None, _)) => text_child = self.attr_expr_at(attr, Mode::Value),
                 Some((kind @ ("show" | "html" | "once" | "memo" | "pre" | "cloak"), _, _)) => {
                     let hint = match kind {
                         "show" => ": use v-if, or a `hidden` class bound with :class",
@@ -628,11 +785,11 @@ impl Gen {
             (s, Some(d)) => {
                 self.helpers.insert("__class");
                 match s {
-                    Some(s) => self
-                        .out
-                        .push(&format!(" class={{__class({}, {d})}}", json(&s))),
-                    None => self.out.push(&format!(" class={{__class({d})}}")),
+                    Some(s) => self.out.push(&format!(" class={{__class({}, ", json(&s))),
+                    None => self.out.push(" class={__class("),
                 }
+                self.out.expression(&d);
+                self.out.push(")}");
             }
             (None, None) => {}
         }
@@ -671,7 +828,9 @@ impl Gen {
         }
         self.out.push(">");
         if let Some(text) = text_child {
-            self.out.push(&format!("{{{text}}}"));
+            self.out.push("{");
+            self.out.expression(&text);
+            self.out.push("}");
         } else if let Some((attr, t)) = default_slot {
             self.out.push("{");
             self.slot_function(attr, &t.children, indent);
@@ -1026,7 +1185,11 @@ fn json(text: &str) -> String {
 fn source_map(source: &str, filename: &str, out: &Out) -> String {
     let mut builder = oxc_sourcemap::SourceMapBuilder::default();
     let id = builder.add_source_and_content(filename, source);
-    let mut marks = out.marks.clone();
+    let mut marks: Vec<(usize, usize)> = out
+        .marks
+        .iter()
+        .filter_map(|m| Some((m.generated, m.source?)))
+        .collect();
     marks.sort_by_key(|(g, _)| *g);
     marks.dedup_by_key(|(g, _)| *g);
     for (generated, original) in marks {

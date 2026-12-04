@@ -64,6 +64,17 @@ impl Attr {
     /// `:title` is (`bind`, `title`), `@press.stop` is (`on`, `press`,
     /// [`stop`]), `v-model:checked` is (`model`, `checked`), `#header` is
     /// (`slot`, `header`). A plain attribute is `None`.
+    /// The offset in the `.vue` file of the prop or event the attribute
+    /// names: `title` of `:title`, `press` of `@press.stop`.
+    pub(crate) fn prop_offset(&self) -> usize {
+        let skip = match self.split() {
+            // The argument is a slice of `name`.
+            Some((_, Some(arg), _)) => arg.as_ptr() as usize - self.name.as_ptr() as usize,
+            _ => 0,
+        };
+        self.name_offset + skip
+    }
+
     pub(crate) fn split(&self) -> Option<(&str, Option<&str>, Vec<&str>)> {
         let (kind, rest) = if let Some(rest) = self.name.strip_prefix(':') {
             ("bind", rest)
