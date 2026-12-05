@@ -1,2 +1,2 @@
-# Compiled from the .vue files by `nsh-vue build`.
+# Compiled from the .vue files by nsh-vue (`nsh-vue compile`, or any `nsh-vue <nsh command>`).
 */*.tsx

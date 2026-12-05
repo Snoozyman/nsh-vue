@@ -1,46 +1,84 @@
 //! `nsh-vue`: compiles an NSH app's `.vue` files to `.tsx` files beside
-//! them, which NSH builds as the app's own TSX.
+//! them, which NSH builds as the app's own TSX, and runs `nsh` on the app.
 //!
-//! - `nsh-vue build [dir]` compiles every `.vue` file under `dir` (the
-//!   current directory by default) once, and exits with 1 on any error.
-//! - `nsh-vue watch [dir]` does the same, then again whenever a `.vue` file
-//!   changes, until stopped. Run it beside `nsh dev`.
-//! - `nsh-vue check [dir]` builds, then runs `nsh check` (`$NSH`, or `nsh`
-//!   on the path) and shows its errors in compiled files at their `.vue`
-//!   lines.
-//! - `nsh-vue compile <file.vue>` prints one file's TSX.
+//! - `nsh-vue <nsh command> [args…]` compiles the app's `.vue` files, then
+//!   runs `nsh <nsh command> [args…]` (`$NSH`, or `nsh` on the path) and
+//!   exits as it does: `nsh-vue dev`, `nsh-vue test`, `nsh-vue build`,
+//!   `nsh-vue package`… While `nsh dev` and `nsh run` run, a changed `.vue`
+//!   file is compiled again, and NSH's hot reload takes the new `.tsx`.
+//! - `nsh-vue check [args…]` runs `nsh check` and shows its errors in
+//!   compiled files at their `.vue` lines.
+//! - `nsh-vue watch [dir]` compiles, then again on each change, until
+//!   stopped, without running `nsh`.
+//! - `nsh-vue compile [dir]` compiles once without running `nsh`;
+//!   `nsh-vue compile <file.vue>` prints one file's TSX.
 //!
-//! A `.tsx` file nsh-vue wrote whose `.vue` file is gone is removed.
+//! The `.vue` files compiled are those under the app's directory: the
+//! nearest one with `nsh.json` at or above the current directory. A `.tsx`
+//! file nsh-vue wrote whose `.vue` file is gone is removed.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, ExitStatus};
 use std::time::{Duration, SystemTime};
 
 use nsh_vue::files::{self, Outcome};
 
-const USAGE: &str = "usage: nsh-vue build [dir] | nsh-vue watch [dir] | nsh-vue check [dir] | nsh-vue compile <file.vue>";
+const USAGE: &str = "\
+usage: nsh-vue <nsh command> [args…]   compile the .vue files, then run `nsh <command>`
+                                       (dev and run compile again on each change)
+       nsh-vue check [args…]           `nsh check`, its errors at their .vue lines
+       nsh-vue watch [dir]             compile on each change, without nsh
+       nsh-vue compile [dir]           compile once, without nsh
+       nsh-vue compile <file.vue>      print one file's TSX";
+
+/// The `nsh` commands that run until stopped, with hot reload: nsh-vue
+/// compiles changed `.vue` files while they run.
+const LONG_RUNNING: &[&str] = &["dev", "run"];
+
+/// The `nsh` commands that need no compiled files.
+const NO_COMPILE: &[&str] = &[
+    "help",
+    "init",
+    "keygen",
+    "upgrade",
+    "component",
+    "certify",
+    "verify",
+    "revoke",
+];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["build"] => build(Path::new(".")),
-        ["build", dir] => build(Path::new(dir)),
-        ["watch"] => watch(Path::new(".")),
-        ["watch", dir] => watch(Path::new(dir)),
-        ["check"] => check(Path::new(".")),
-        ["check", dir] => check(Path::new(dir)),
-        ["compile", file] => compile(file),
+        [] | ["--help" | "-h"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
         ["--version" | "-V"] => {
             println!("nsh-vue {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        ["watch"] => watch(Path::new(".")),
+        ["watch", dir] => watch(Path::new(dir)),
+        ["compile"] => compile_dir(Path::new(".")),
+        ["compile", file] if file.ends_with(".vue") => compile(file),
+        ["compile", dir] => compile_dir(Path::new(dir)),
+        ["check", rest @ ..] => check(&app_dir(), rest),
+        [command, rest @ ..] if !command.starts_with('-') => nsh(command, rest),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+/// The app's directory: the nearest one with `nsh.json` at or above the
+/// current directory, else the current directory.
+fn app_dir() -> PathBuf {
+    nsh_vue::components::app_root(Path::new(".")).unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// `path` as the user should read it: relative to `root` when inside it.
@@ -80,60 +118,117 @@ fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
     ok
 }
 
-fn build(root: &Path) -> ExitCode {
-    let (vue, orphans) = files::scan(root);
-    let vue: Vec<PathBuf> = vue.into_iter().map(|(p, _)| p).collect();
-    if run(root, &vue, &orphans) {
+/// The `.vue` files of an app as last compiled, to compile only those that
+/// changed since.
+#[derive(Default)]
+struct Seen(HashMap<PathBuf, SystemTime>);
+
+impl Seen {
+    /// Compiles the files that changed since the last call (all of them on
+    /// the first). Returns whether they all compiled.
+    fn compile(&mut self, root: &Path) -> bool {
+        let (vue, orphans) = files::scan(root);
+        let changed: Vec<PathBuf> = vue
+            .iter()
+            .filter(|(path, modified)| self.0.get(path) != Some(modified))
+            .map(|(path, _)| path.clone())
+            .collect();
+        self.0 = vue.into_iter().collect();
+        changed.is_empty() && orphans.is_empty() || run(root, &changed, &orphans)
+    }
+}
+
+fn compile_dir(root: &Path) -> ExitCode {
+    if Seen::default().compile(root) {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
     }
 }
 
-fn watch(root: &Path) -> ExitCode {
-    let mut seen: HashMap<PathBuf, SystemTime> = HashMap::new();
-    let mut first = true;
+/// Compiles `root` again on each change, until `child` (when given) ends,
+/// or forever. Returns how the child ended.
+fn watch_until(
+    root: &Path,
+    mut seen: Seen,
+    mut child: Option<std::process::Child>,
+) -> Option<ExitStatus> {
     loop {
-        let (vue, orphans) = files::scan(root);
-        let changed: Vec<PathBuf> = vue
-            .iter()
-            .filter(|(path, modified)| seen.get(path) != Some(modified))
-            .map(|(path, _)| path.clone())
-            .collect();
-        if !changed.is_empty() || !orphans.is_empty() {
-            run(root, &changed, &orphans);
+        if let Some(child) = &mut child {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
         }
-        seen = vue.into_iter().collect();
-        if first {
-            println!("watching {} for .vue changes", root.display());
-            first = false;
-        }
+        seen.compile(root);
         std::thread::sleep(Duration::from_millis(250));
     }
 }
 
-/// Compiles the app, then runs `nsh check` in it (`$NSH`, or `nsh` on the
-/// path), its errors in compiled files shown at their `.vue` lines.
-fn check(root: &Path) -> ExitCode {
-    let (vue, orphans) = files::scan(root);
-    let vue: Vec<PathBuf> = vue.into_iter().map(|(p, _)| p).collect();
-    if !run(root, &vue, &orphans) {
+fn watch(root: &Path) -> ExitCode {
+    let mut seen = Seen::default();
+    seen.compile(root);
+    println!("watching {} for .vue changes", root.display());
+    exit_code(watch_until(root, seen, None))
+}
+
+/// The `nsh` to run: `$NSH`, or `nsh` on the path.
+fn nsh_program() -> OsString {
+    std::env::var_os("NSH").unwrap_or_else(|| "nsh".into())
+}
+
+fn cannot_run(e: std::io::Error) -> ExitCode {
+    eprintln!(
+        "cannot run {}: {e} (set NSH to nsh's path)",
+        Path::new(&nsh_program()).display()
+    );
+    ExitCode::from(1)
+}
+
+fn exit_code(status: Option<ExitStatus>) -> ExitCode {
+    match status.and_then(|s| s.code()) {
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::from(1),
+    }
+}
+
+/// Compiles the app, then runs `nsh <command> <args>`; while a long-running
+/// command runs, compiles changed `.vue` files again.
+fn nsh(command: &str, args: &[&str]) -> ExitCode {
+    let mut seen = Seen::default();
+    let root = app_dir();
+    let long_running = LONG_RUNNING.contains(&command);
+    if !NO_COMPILE.contains(&command) && !seen.compile(&root) && !long_running {
+        // `nsh dev` still starts: the next save that compiles reloads it.
         return ExitCode::from(1);
     }
-    let nsh = std::env::var_os("NSH").unwrap_or_else(|| "nsh".into());
-    let output = match std::process::Command::new(&nsh)
+    let child = match Command::new(nsh_program()).arg(command).args(args).spawn() {
+        Ok(child) => child,
+        Err(e) => return cannot_run(e),
+    };
+    if long_running {
+        exit_code(watch_until(&root, seen, Some(child)))
+    } else {
+        let mut child = child;
+        exit_code(child.wait().ok())
+    }
+}
+
+/// Compiles the app, then runs `nsh check <args>` in it, its errors in
+/// compiled files shown at their `.vue` lines.
+fn check(root: &Path, args: &[&str]) -> ExitCode {
+    if !Seen::default().compile(root) {
+        return ExitCode::from(1);
+    }
+    let output = match Command::new(nsh_program())
         .arg("check")
+        .args(args)
         .current_dir(root)
         .output()
     {
         Ok(output) => output,
-        Err(e) => {
-            eprintln!(
-                "cannot run {}: {e} (set NSH to nsh's path)",
-                Path::new(&nsh).display()
-            );
-            return ExitCode::from(1);
-        }
+        Err(e) => return cannot_run(e),
     };
     let mut errors = nsh_vue::check::Errors::new(root);
     for line in String::from_utf8_lossy(&output.stdout).lines() {
@@ -142,11 +237,7 @@ fn check(root: &Path) -> ExitCode {
     for line in String::from_utf8_lossy(&output.stderr).lines() {
         eprintln!("{}", errors.line(line));
     }
-    match output.status.code() {
-        Some(0) => ExitCode::SUCCESS,
-        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
-        None => ExitCode::from(1),
-    }
+    exit_code(Some(output.status))
 }
 
 fn compile(file: &str) -> ExitCode {
