@@ -59,8 +59,24 @@ pub(crate) struct Script {
     pub defaults: Option<String>,
     /// Its models, from `defineModel<T>("name")`: the prop and `T`.
     pub models: Vec<(String, Option<String>)>,
+    /// Its events, from `defineEmits`.
+    pub emits: Emits,
     /// The `nsh-vue` helpers the code calls.
     pub helpers: BTreeSet<&'static str>,
+}
+
+/// The events a component declares with `defineEmits`, for the listener
+/// props its parent may pass.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Emits {
+    /// No `defineEmits`.
+    #[default]
+    None,
+    /// Each event, with its arguments' tuple type when the declaration
+    /// gives one (`change: [n: number]`, or `(e: "change", n: number): void`).
+    Known(Vec<(String, Option<String>)>),
+    /// A `defineEmits` whose events nsh-vue can't read (`defineEmits<Emits>()`).
+    Unknown,
 }
 
 /// The functions whose result is a ref, by the name `nsh-vue` exports them.
@@ -293,6 +309,9 @@ impl Reader<'_> {
                             self.edits.push((s.span, Some(String::new())));
                         }
                         "defineEmits" | "defineOptions" | "defineSlots" => {
+                            if name == "defineEmits" {
+                                self.emits(call);
+                            }
                             self.edits.push((s.span, Some(String::new())));
                         }
                         "defineExpose" => self.error(
@@ -347,6 +366,7 @@ impl Reader<'_> {
                         ("__props".to_owned(), Kind::Plain)
                     }
                     "defineEmits" => {
+                        self.emits(call);
                         self.script.helpers.insert("__emits");
                         ("__emits(__props)".to_owned(), Kind::Plain)
                     }
@@ -436,6 +456,84 @@ impl Reader<'_> {
             Expression::TSNonNullExpression(e) => self.kind_of(Some(&e.expression)),
             _ => Kind::Plain,
         }
+    }
+
+    /// Records the events of `defineEmits`: its type literal's properties
+    /// (`{ change: [n: number] }`) or call signatures (`{ (e: "change", n:
+    /// number): void }`), or its array of names (`["change"]`).
+    fn emits(&mut self, call: &oxc::ast::ast::CallExpression) {
+        use oxc::ast::ast::{ArrayExpressionElement, TSLiteral, TSSignature, TSType};
+        let mut events = Vec::new();
+        let known = if let Some(t) = &call.type_arguments {
+            match t.params.first() {
+                Some(TSType::TSTypeLiteral(literal)) => {
+                    literal.members.iter().all(|member| match member {
+                        TSSignature::TSPropertySignature(p) => match p.key.static_name() {
+                            Some(name) => {
+                                let args = p
+                                    .type_annotation
+                                    .as_ref()
+                                    .map(|a| self.text(a.type_annotation.span()).to_owned());
+                                events.push((name.into_owned(), args));
+                                true
+                            }
+                            None => false,
+                        },
+                        TSSignature::TSCallSignatureDeclaration(c) => {
+                            let mut params = c.params.items.iter();
+                            let event =
+                                params
+                                    .next()
+                                    .and_then(|p| match p.type_annotation.as_deref() {
+                                        Some(a) => match &a.type_annotation {
+                                            TSType::TSLiteralType(l) => match &l.literal {
+                                                TSLiteral::StringLiteral(s) => {
+                                                    Some(s.value.to_string())
+                                                }
+                                                _ => None,
+                                            },
+                                            _ => None,
+                                        },
+                                        None => None,
+                                    });
+                            let Some(event) = event else { return false };
+                            let args: Vec<&str> = params.map(|p| self.text(p.span)).collect();
+                            events.push((event, Some(format!("[{}]", args.join(", ")))));
+                            true
+                        }
+                        _ => false,
+                    })
+                }
+                _ => false,
+            }
+        } else {
+            match call.arguments.first() {
+                Some(Argument::ArrayExpression(array)) => array.elements.iter().all(|e| match e {
+                    ArrayExpressionElement::StringLiteral(s) => {
+                        events.push((s.value.to_string(), None));
+                        true
+                    }
+                    _ => false,
+                }),
+                Some(Argument::ObjectExpression(object)) => {
+                    object.properties.iter().all(|p| {
+                        match p.as_property().and_then(|p| p.key.static_name()) {
+                            Some(name) => {
+                                events.push((name.into_owned(), None));
+                                true
+                            }
+                            None => false,
+                        }
+                    })
+                }
+                _ => false,
+            }
+        };
+        self.script.emits = if known {
+            Emits::Known(events)
+        } else {
+            Emits::Unknown
+        };
     }
 
     /// Records the props' type of `defineProps<T>()`, inside `withDefaults`

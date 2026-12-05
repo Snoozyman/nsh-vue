@@ -22,7 +22,7 @@ fn panel() -> String {
 fn the_component_is_the_default_export() {
     let code = panel();
     assert!(code.contains(
-        "export default function Panel(__props: ({ title: string; tone?: Tone; items: string[] }) & { children?: any; header?: any; open?: boolean; [listener: `on${string}`]: ((...args: any[]) => void) | undefined })"
+        "export default function Panel(__props: ({ title: string; tone?: Tone; items: string[] }) & { children?: any; header?: any; open?: boolean; onClose?: (...args: []) => void; })"
     ));
     // Imports and module code at the top; `vue` is nsh-vue.
     assert!(code.contains("import { computed, ref, watch, onMounted } from \"nsh-vue\";"));
@@ -400,5 +400,46 @@ fn a_ref_on_a_vue_component_is_an_error() {
     assert!(
         errors.contains("Bad.vue:6:17: `ref` on a .vue component is not supported"),
         "{errors}"
+    );
+}
+
+/// The props type of a component whose `<script setup>` is `script`.
+fn props_of(script: &str) -> String {
+    let source = format!(
+        "<script setup lang=\"ts\">\nimport {{ Text }} from \"nsh\"\ndefineProps<{{ label: string }}>()\n{script}\n</script>\n<template><Text>x</Text></template>\n"
+    );
+    let code = compile("Row.vue", &source);
+    let start = code.find("function Row(__props: ").unwrap() + "function Row(__props: ".len();
+    let end = code[start..].find(") {\n").unwrap();
+    code[start..start + end].to_owned()
+}
+
+#[test]
+fn a_parent_may_pass_the_listener_of_each_declared_event() {
+    assert_eq!(
+        props_of("defineEmits<{ change: [value: string]; \"item-click\": [] }>()"),
+        "({ label: string }) & { onChange?: (...args: [value: string]) => void; onItemClick?: (...args: []) => void; }"
+    );
+    assert_eq!(
+        props_of("const emit = defineEmits<{ (e: \"update:value\", n: number): void }>()"),
+        "({ label: string }) & { onUpdateValue?: (...args: [n: number]) => void; }"
+    );
+    assert_eq!(
+        props_of("defineEmits([\"save\"])"),
+        "({ label: string }) & { onSave?: (...args: any[]) => void; }"
+    );
+}
+
+#[test]
+fn without_events_the_props_are_the_declared_ones() {
+    // So the component fits `(props: P) => JSX.Element` (a node view).
+    assert_eq!(props_of(""), "({ label: string }) & { }");
+}
+
+#[test]
+fn events_nsh_vue_cannot_name_take_any_listener() {
+    assert_eq!(
+        props_of("type Emits = { change: [] }\ndefineEmits<Emits>()"),
+        "({ label: string }) & { [listener: `on${string}`]: ((...args: any[]) => void) | undefined; }"
     );
 }

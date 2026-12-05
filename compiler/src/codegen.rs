@@ -149,12 +149,13 @@ struct Gen {
 /// The type of the component's props, as the parent's TSX checks them:
 /// `defineProps<T>()`'s `T`, with what Vue gives a component beside it, its
 /// slots (`children`, named slots), its models (`open` of
-/// `defineModel("open")`) and its listeners (`onClose` of `@close`), which
-/// any `on…` prop may be. Without a `T`, any props, and none needed.
+/// `defineModel("open")`) and the listeners of its events (`onClose` of
+/// `defineEmits<{ close: [] }>()`). Without a `T`, any props, and none needed.
 fn props_signature(
     props_type: Option<&str>,
     models: &[(String, Option<String>)],
     slots: &BTreeSet<String>,
+    emits: &script::Emits,
 ) -> String {
     let Some(props_type) = props_type else {
         return "any = {}".to_owned();
@@ -169,7 +170,25 @@ fn props_signature(
             model_type.as_deref().unwrap_or("any")
         ));
     }
-    extra.push_str("[listener: `on${string}`]: ((...args: any[]) => void) | undefined }");
+    match emits {
+        script::Emits::None => {}
+        script::Emits::Known(events) => {
+            for (event, args) in events {
+                extra.push_str(&format!(
+                    "{}?: (...args: {}) => void; ",
+                    handler_name(event),
+                    args.as_deref().unwrap_or("any[]")
+                ));
+            }
+        }
+        // Events nsh-vue can't name: any `on…` prop. An interface
+        // (`RichNodeViewProps`) has no index signature, so such a component
+        // doesn't fit `(props: P) => JSX.Element`.
+        script::Emits::Unknown => {
+            extra.push_str("[listener: `on${string}`]: ((...args: any[]) => void) | undefined; ")
+        }
+    }
+    extra.push('}');
     format!("({props_type}) & {extra}")
 }
 
@@ -256,6 +275,11 @@ pub(crate) fn generate(
             out.push("\n");
         }
     }
+    // `$emit` in the template without a `defineEmits`: events it can't name.
+    let emits = match (&setup.emits, g.emits) {
+        (script::Emits::None, true) => script::Emits::Unknown,
+        (emits, _) => emits.clone(),
+    };
     if g.emits {
         g.helpers.insert("__emits");
     }
@@ -273,7 +297,7 @@ pub(crate) fn generate(
     }
     out.push(&format!(
         "\nexport default function {name}(__props: {}) {{\n",
-        props_signature(setup.props_type.as_deref(), &setup.models, &g.slots)
+        props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits)
     ));
     out.push("return __setup(() => {\n");
     if let Some(defaults) = &setup.defaults {
