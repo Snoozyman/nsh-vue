@@ -121,19 +121,43 @@ fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
 /// The `.vue` files of an app as last compiled, to compile only those that
 /// changed since.
 #[derive(Default)]
-struct Seen(HashMap<PathBuf, SystemTime>);
+struct Seen {
+    vue: HashMap<PathBuf, SystemTime>,
+    /// Whether the editor files were written.
+    synced: bool,
+}
 
 impl Seen {
     /// Compiles the files that changed since the last call (all of them on
     /// the first). Returns whether they all compiled.
     fn compile(&mut self, root: &Path) -> bool {
+        self.sync_editor(root);
+        self.compile_vue(root)
+    }
+
+    /// Writes the editor files (`.nsh-vue/`, and what the app's
+    /// `tsconfig.json` lacks) once, when `root` is an app's directory.
+    fn sync_editor(&mut self, root: &Path) {
+        if std::mem::replace(&mut self.synced, true) || !root.join("nsh.json").is_file() {
+            return;
+        }
+        let report = nsh_vue::editor::sync(root);
+        for file in report.written {
+            println!("wrote {file}");
+        }
+        for note in report.notes {
+            eprintln!("note: {note}");
+        }
+    }
+
+    fn compile_vue(&mut self, root: &Path) -> bool {
         let (vue, orphans) = files::scan(root);
         let changed: Vec<PathBuf> = vue
             .iter()
-            .filter(|(path, modified)| self.0.get(path) != Some(modified))
+            .filter(|(path, modified)| self.vue.get(path) != Some(modified))
             .map(|(path, _)| path.clone())
             .collect();
-        self.0 = vue.into_iter().collect();
+        self.vue = vue.into_iter().collect();
         changed.is_empty() && orphans.is_empty() || run(root, &changed, &orphans)
     }
 }

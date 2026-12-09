@@ -1,4 +1,8 @@
 {
   "extends": "./.nsh/tsconfig.json",
-  "include": ["**/*.ts", "**/*.tsx"]
+  "include": ["**/*.ts", "**/*.tsx", "**/*.vue", ".nsh-vue/volar.d.ts"],
+  "vueCompilerOptions": {
+    "lib": "nsh-vue/volar",
+    "skipTemplateCodegen": true
+  }
 }

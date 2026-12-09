@@ -20,6 +20,7 @@
 pub mod check;
 mod codegen;
 pub mod components;
+pub mod editor;
 mod expr;
 pub mod files;
 mod script;
