@@ -43,6 +43,32 @@ cargo install --path ../../compiler
 nsh-vue test
 ```
 
+### Compiled files in a folder of their own
+
+To keep the compiled files out of the app's folders, give them one in `nsh-vue.json`, beside `nsh.json`:
+
+```json
+{ "outDir": ".nsh-vue/out" }
+```
+
+The folder mirrors the app's: `screens/Home.vue` compiles to `.nsh-vue/out/screens/Home.tsx`. A compiled file's imports of `.vue` files stay as they are, since their files are mirrored too, and its other relative imports (`./store`, an image) point back at the app's files. The app imports its components from `#components`, an index of them that nsh-vue keeps, as Nuxt does:
+
+```tsx
+import { mount } from "nsh";
+import { Window } from "nsh/desktop";
+import { Home } from "#components";
+
+mount(() => <Window id="main"><Home /></Window>);
+```
+
+Each component is named after its file (`todo-row.vue` is `TodoRow`); two files of one name are also named by their folders (`screens/Home.vue` is `ScreensHome`).
+
+- nsh-vue keeps `.nsh-vue/components.ts`, the index, and `.nsh-vue/components.d.ts`, which declares it for `nsh check` and editors. It adds `"#components": "./.nsh-vue/components.ts"` to `nsh.json`'s `resolve.alias` for NSH's bundler, and `".nsh-vue/components.d.ts"` to `tsconfig.json`'s `include`. As with `tsconfig.json`, it only adds; when it cannot place the alias it says what to add.
+- With `.nsh-vue/out`, everything nsh-vue writes stays in `.nsh-vue/`, which ignores itself in git. Another folder (`"outDir": "generated"`) is not searched for `.vue` files; list it in `.gitignore` yourself.
+- Compiled files left beside their `.vue` files from before are removed, as are files in the folder whose `.vue` file is gone. `nsh-vue check` shows the errors of files in the folder at their `.vue` lines.
+- Without `nsh-vue.json`, the compiled files stay beside their `.vue` files. Taking `outDir` out again leaves the folder and the alias as they are; delete them.
+- `examples/features` is set up this way.
+
 ### Editors
 
 VS Code and Zed type `.vue` files with the Vue language server (Volar, the official Vue extension). nsh-vue sets it up on every run:
@@ -128,6 +154,8 @@ Text always sits inside `<Text>`. Colors are theme tokens, not hex.
 | `@press` | `onPress` |
 | `v-model` on `Input` | `value` + `onChange` |
 | `<slot>` | `children` |
+| `v-show` | the `hidden` class |
+| `provide`, `inject` | `context` |
 | `emit("change", x)` | the `onChange` prop of the component |
 | `onUnmounted` | `cleanup` |
 | `defineProps` | props, read live as `props.title` |
@@ -162,6 +190,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 - `:style="{ opacity: busy ? 0.5 : 1 }"` is an NSH style object. Numbers are points. A static `style="..."` string is an error.
 - Events: `@press="onPress"` or `v-on:press` becomes `onPress`. Any event name works (`@open-change` becomes `onOpenChange`). Inline statements receive `$event`: `@change="text = $event.value"`, `@press="count++"`. Each handler takes one event object. Event modifiers (`.stop`, `.prevent`, ...) are an error.
 - `v-if`, `v-else-if` and `v-else` become `<If>`. The branch is built when its truthiness flips and keeps its state while shown.
+- `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. It goes on NSH elements; on a `.vue` component, which takes no class it did not declare, or on a `<template>`, it is an error.
 - `v-for` takes `item in items`, `(item, index) in items`, `item of items` and `n in 5` (1 to 5). Give `:key="item.id"` when items are replaced by new objects. Destructuring aliases in `v-for` are an error.
 - `v-model` depends on the element:
 
@@ -178,6 +207,8 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 - `v-text="expr"` sets the element's text child.
 - `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
 - Slots: `<slot />` renders `props.children`. `<slot name="header" />` renders the `header` prop. Content inside `<slot>` is the fallback, shown when the parent passes nothing. On the parent side, children of a component tag are its default slot. `<template #header>...</template>` passes the `header` prop. `<template #default="row">` passes a scoped slot, whose arguments are what NSH passes.
+- A `<slot>` takes `v-if`, `v-else-if`, `v-else` and `v-for` like an element: `<slot v-if="open" name="header" />`. `v-bind="row"` passes an object's props to a scoped slot, with any `:prop` beside it.
+- `$slots.header` (`$slots.default` for the default slot) is a function when the parent passed that slot, else `undefined`, so `<View v-if="$slots.footer"><slot name="footer" /></View>` shows the wrapper only for a footer. Asking does not make the slot's content; calling it (`$slots.footer()`) does. In the script, `useSlots()` gives the same object.
 
 ## Reactivity
 
@@ -189,7 +220,9 @@ Exported by `nsh-vue`:
 - `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
 - `watchEffect` (returns a stop function)
 - `onMounted`, `onUnmounted`, `onBeforeUnmount`
-- Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`
+- `nextTick` (a promise, or `nextTick(fn)`): NSH applies each write to the views at once, so after `open.value = true; await nextTick()` the `v-if` branch is made and its refs are set
+- `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`
+- Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`, `InjectionKey`, `Slots`
 
 `import { ref } from "vue"` is also accepted in `.vue` files and rewritten to `nsh-vue`.
 
@@ -197,13 +230,15 @@ Exported by `nsh-vue`:
 - `Map`, `Set` and class instances are not made reactive.
 - Every `.value` read in a template is an NSH binding. Effects and watchers are disposed with their component.
 
+`provide` and `inject` work as in Vue, on one NSH `context`. `provide` is called in `<script setup>` or a composable it calls; the components the template renders, slot content included, `inject` the value of the nearest component above that provided the key. A component that provides a key itself still injects its ancestors' value for it. Key with a string or an `InjectionKey<T>` (`const key: InjectionKey<string> = Symbol()`). To provide something that changes, provide a ref. A component that provides nothing adds no provider to the tree.
+
 ## Not supported
 
-- `provide`, `inject`, `nextTick`, `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
-- `$attrs`, `$slots`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit` and `$event` work)
+- `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
+- `$attrs`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`
-- `v-show`, `v-html`, `v-once`, `v-memo` (errors)
+- `v-html`, `v-once`, `v-memo` (errors), and `v-show` on a `.vue` component or a `<template>`
 - Event modifiers (errors), destructuring in `v-for` (error), destructuring props (error), static `style="..."` strings (error)
 
 ## Coming from Vue in the browser
@@ -223,7 +258,7 @@ NSH draws native views, not HTML, so a template written for the browser changes 
 Other differences:
 
 - Events carry NSH's payload, not a DOM event: `e.target.value` is `e.value` (`e.text` for `@submit`).
-- There is no `alert`, `v-show`, `<Transition>` or double press.
+- There is no `alert`, `<Transition>` or double press.
 - A `.js` or `.ts` file that imports from `"vue"` (a store) needs `"resolve": { "alias": { "vue": "nsh-vue" } }` in `nsh.json`; `.vue` files are rewritten without it.
 - A component without `lang="ts"` is JavaScript, and `nsh check` skips it, as Vue does.
 

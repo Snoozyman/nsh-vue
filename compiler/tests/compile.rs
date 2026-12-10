@@ -129,8 +129,12 @@ fn unsupported_input_is_refused() {
             "do not take apart what defineProps() returns",
         ),
         (
-            "<script setup>import { View } from 'nsh'</script><template><View v-show=\"x\" /></template>",
-            "v-show is not supported",
+            "<script setup>import { View } from 'nsh'</script><template><template v-show=\"x\"><View /></template></template>",
+            "v-show on a <template> is not supported",
+        ),
+        (
+            "<script setup>import Row from './Row.vue'</script><template><Row v-show=\"x\" /></template>",
+            "v-show on a .vue component is not supported",
         ),
         (
             "<script setup>import { View } from 'nsh'</script><template><View @press.stop=\"f\" /></template>",
@@ -441,5 +445,65 @@ fn events_nsh_vue_cannot_name_take_any_listener() {
     assert_eq!(
         props_of("type Emits = { change: [] }\ndefineEmits<Emits>()"),
         "({ label: string }) & { [listener: `on${string}`]: ((...args: any[]) => void) | undefined; }"
+    );
+}
+
+#[test]
+fn a_slot_takes_v_if_and_v_for() {
+    let code = compile(
+        "Card.vue",
+        "<script setup lang=\"ts\">\nimport { View } from \"nsh\";\ndefineProps<{ open: boolean; rows: { id: number }[] }>();\n</script>\n<template>\n  <View>\n    <slot v-if=\"open\" name=\"header\" />\n    <slot v-else name=\"empty\">fallback</slot>\n    <slot v-for=\"row in rows\" :key=\"row.id\" name=\"row\" v-bind=\"row\" :extra=\"1\" />\n  </View>\n</template>\n",
+    );
+    assert!(
+        code.contains(
+            "<If when={__props.open} else={<>{__props.empty ?? (<>fallback</>)}</>}><>{__props.header}</></If>"
+        ),
+        "{code}"
+    );
+    assert!(code.contains("<Each of={__list(__props.rows)} key={(row) => row.id}>{(row) => (<>{typeof __props.row === \"function\" ? __props.row({ ...row(), extra: 1 }) : __props.row}</>)}</Each>"), "{code}");
+    assert!(code.contains("{ empty?: any; header?: any; row?: any; }"), "{code}");
+}
+
+#[test]
+fn dollar_slots_asks_whether_a_slot_is_there() {
+    let code = compile(
+        "Card.vue",
+        "<script setup lang=\"ts\">\nimport { View } from \"nsh\";\ndefineProps<{ title?: string }>();\n</script>\n<template>\n  <View v-if=\"$slots.footer || $slots.default\"><slot name=\"footer\" /></View>\n</template>\n",
+    );
+    assert!(code.contains("<If when={__slots(__props).footer || __slots(__props).default}>"), "{code}");
+    assert!(code.contains("({ title?: string }) & { children?: any; footer?: any; }"), "{code}");
+    assert!(code.contains("import { __component, __slots } from \"nsh-vue\";"), "{code}");
+}
+
+#[test]
+fn v_show_hides_with_a_class() {
+    let code = compile(
+        "Card.vue",
+        "<script setup lang=\"ts\">\nimport { View } from \"nsh\";\nimport { ref } from \"vue\";\nconst open = ref(true);\n</script>\n<template>\n  <View v-show=\"open\" />\n  <View class=\"flex p-2\" :class=\"{ a: open }\" v-show=\"!open\" />\n</template>\n",
+    );
+    assert!(code.contains("<View class={__class(!(open.value) && \"hidden\")} />"), "{code}");
+    assert!(
+        code.contains("<View class={__class(\"flex p-2\", { a: open.value }, !(!open.value) && \"hidden\")} />"),
+        "{code}"
+    );
+}
+
+#[test]
+fn the_setup_returns_its_template() {
+    // `__component` calls the template under what the setup provided.
+    let code = panel();
+    assert!(code.contains("return __component(__props, () => {"), "{code}");
+    assert!(code.contains("  return () => (\n"), "{code}");
+}
+
+#[test]
+fn provide_inject_and_next_tick_are_imported() {
+    let code = compile(
+        "Tabs.vue",
+        "<script setup lang=\"ts\">\nimport { View } from \"nsh\";\nimport { provide, inject, nextTick, useSlots, type InjectionKey } from \"vue\";\nconst key: InjectionKey<string> = Symbol();\nprovide(key, \"a\");\nconst theme = inject(\"theme\", \"light\");\nconst slots = useSlots();\nnextTick(() => {});\n</script>\n<template>\n  <View />\n</template>\n",
+    );
+    assert!(
+        code.contains("import { provide, inject, nextTick, useSlots, type InjectionKey } from \"nsh-vue\";"),
+        "{code}"
     );
 }

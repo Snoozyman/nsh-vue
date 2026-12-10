@@ -198,13 +198,14 @@ pub(crate) fn generate(
     name: &str,
     sfc: &Sfc,
     components: Option<&Components>,
+    back: Option<&str>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let module = match &sfc.script {
-        Some(block) => Some(script::read(source, block, false)?),
+        Some(block) => Some(script::read(source, block, false, back)?),
         None => None,
     };
     let setup = match &sfc.script_setup {
-        Some(block) => script::read(source, block, true)?,
+        Some(block) => script::read(source, block, true, back)?,
         None => Script::default(),
     };
     let mut bindings = HashMap::new();
@@ -286,7 +287,7 @@ pub(crate) fn generate(
     // Setup runs untracked, as Vue's does: what it reads is read once, so a
     // parent that calls the component inside a binding (`{Counter}`) does not
     // make it again when that changes.
-    g.helpers.insert("__setup");
+    g.helpers.insert("__component");
     if !g.helpers.is_empty() {
         let list: Vec<&str> = g.helpers.iter().copied().collect();
         out.push(&format!(
@@ -299,7 +300,10 @@ pub(crate) fn generate(
         "\nexport default function {name}(__props: {}) {{\n",
         props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits)
     ));
-    out.push("return __setup(() => {\n");
+    // The setup returns its template as a function, which `__component`
+    // calls under what the setup provided (`provide`). (`__setup`, the
+    // runtime's older helper, stays for files compiled before.)
+    out.push("return __component(__props, () => {\n");
     if let Some(defaults) = &setup.defaults {
         out.push(&format!("__props = __defaults(__props, {defaults});\n"));
     }
@@ -309,7 +313,7 @@ pub(crate) fn generate(
     for (at, text) in &setup.body {
         out.piece(*at, text);
     }
-    out.push("\n  return (\n");
+    out.push("\n  return () => (\n");
     out.append(template);
     out.end();
     out.push("\n  );\n});\n}\n");
@@ -372,6 +376,7 @@ impl Gen {
             Ok(r) => {
                 self.helpers.extend(r.helpers);
                 self.emits |= r.emits;
+                self.slots.extend(r.slots);
                 Some(Expr {
                     source: offset + r.expr_start,
                     code_start: r.code_start,
@@ -543,10 +548,21 @@ impl Gen {
     /// children as a fragment).
     fn branch(&mut self, e: &Element, indent: &str) {
         if e.tag == "template" && e.directive("for").is_none() {
+            self.no_show(e);
             let units = self.units(&e.children);
             self.expression(&units, indent);
         } else {
             self.element(e, indent);
+        }
+    }
+
+    /// `v-show` on a `<template>`, which makes no element to hide.
+    fn no_show(&mut self, e: &Element) {
+        if let Some(attr) = e.directive("show") {
+            self.error(
+                attr.name_offset,
+                "v-show on a <template> is not supported: it makes no element to hide; use v-if, or put v-show on a <View>",
+            );
         }
     }
 
@@ -625,6 +641,7 @@ impl Gen {
         let lower = e.tag.to_ascii_lowercase();
         match lower.as_str() {
             "template" => {
+                self.no_show(e);
                 let units = self.units(&e.children);
                 return self.expression(&units, indent);
             }
@@ -667,6 +684,7 @@ impl Gen {
         let mut dynamic_class: Option<Expr> = None;
         let mut text_child: Option<Expr> = None;
         let mut slot_params: Option<(&template::Attr, Option<&str>)> = None;
+        let mut show: Option<Expr> = None;
         // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
         // checkbox, whether an array holds the value; a radio, whether the
         // model is it. Its `value` is then the model's, not a prop.
@@ -790,9 +808,17 @@ impl Gen {
                 }
                 Some(("slot", arg, _)) => slot_params = Some((attr, arg)),
                 Some(("text", None, _)) => text_child = self.attr_expr_at(attr, Mode::Value),
+                // `v-show`: the element stays made and is hidden while the
+                // condition is false (`display: none`, NSH's `hidden` class).
+                // A .vue component takes no `class` it did not declare.
+                Some(("show", None, _)) if vue_component => self.error(
+                    attr.name_offset,
+                    "v-show on a .vue component is not supported: a component takes no class it did not declare; put v-show on an element inside it, or use v-if",
+                ),
+                Some(("show", None, _)) => show = self.attr_expr_at(attr, Mode::Value),
                 Some((kind @ ("show" | "html" | "once" | "memo" | "pre" | "cloak"), _, _)) => {
                     let hint = match kind {
-                        "show" => ": use v-if, or a `hidden` class bound with :class",
+                        "show" => ": v-show takes no argument or modifier",
                         "html" => ": NSH has no HTML; show rich text with TextView",
                         _ => "",
                     };
@@ -804,18 +830,35 @@ impl Gen {
                 ),
             }
         }
-        match (static_class, dynamic_class) {
-            (Some(s), None) => self.out.push(&format!(" class={}", json(&s))),
-            (s, Some(d)) => {
+        match (static_class, dynamic_class, show) {
+            (Some(s), None, None) => self.out.push(&format!(" class={}", json(&s))),
+            (None, None, None) => {}
+            (s, d, show) => {
+                // `hidden` comes last, so it wins over a `flex` before it.
                 self.helpers.insert("__class");
-                match s {
-                    Some(s) => self.out.push(&format!(" class={{__class({}, ", json(&s))),
-                    None => self.out.push(" class={__class("),
+                self.out.push(" class={__class(");
+                let mut first = true;
+                let mut sep = |out: &mut Out| {
+                    if !std::mem::take(&mut first) {
+                        out.push(", ");
+                    }
+                };
+                if let Some(s) = s {
+                    sep(&mut self.out);
+                    self.out.push(&json(&s));
                 }
-                self.out.expression(&d);
+                if let Some(d) = d {
+                    sep(&mut self.out);
+                    self.out.expression(&d);
+                }
+                if let Some(show) = show {
+                    sep(&mut self.out);
+                    self.out.push("!(");
+                    self.out.expression(&show);
+                    self.out.push(") && \"hidden\"");
+                }
                 self.out.push(")}");
             }
-            (None, None) => {}
         }
         // Named slots: `<template #header>` children become props.
         let mut default_children: Vec<&Node> = Vec::new();
@@ -920,9 +963,16 @@ impl Gen {
         };
         self.slots.insert(prop.clone());
         let mut args = Vec::new();
+        let mut spread: Option<String> = None;
         for attr in &e.attrs {
             match attr.split() {
                 None if attr.name == "name" => {}
+                // `v-if` and `v-for` on a `<slot>`, which the chain and the row
+                // around it already wrote (`<slot v-if="open" />`).
+                Some(("if" | "else-if" | "else" | "for", None, _)) => {}
+                Some(("bind", Some("key"), _)) if e.directive("for").is_some() => {}
+                // `v-bind="row"`: the object's props passed to a scoped slot.
+                Some(("bind", None, _)) => spread = self.attr_expr(attr, Mode::Value),
                 None => {
                     if let Some(v) = &attr.value {
                         args.push(format!("{}: {}", camel(&attr.name), json(v)));
@@ -935,6 +985,9 @@ impl Gen {
                 }
                 Some(_) => self.error(attr.name_offset, "only props can be passed to a <slot>"),
             }
+        }
+        if let Some(spread) = spread {
+            args.insert(0, format!("...{spread}"));
         }
         let units = self.units(&e.children);
         self.out.mark(e.offset);
@@ -1170,7 +1223,7 @@ pub(crate) fn pascal(name: &str) -> String {
 }
 
 /// `read-only` → `readOnly`.
-fn camel(name: &str) -> String {
+pub(crate) fn camel(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
     for c in name.chars() {

@@ -94,17 +94,23 @@ pub(crate) const RUNTIME: &str = "nsh-vue";
 /// from `"vue"` can name. A test keeps it the runtime's.
 pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "ComputedRef",
+    "InjectionKey",
     "MaybeRefOrGetter",
     "OnCleanup",
     "Ref",
+    "Slots",
     "WatchOptions",
     "WatchStopHandle",
     "computed",
+    "hasInjectionContext",
+    "inject",
     "isReactive",
     "isRef",
+    "nextTick",
     "onBeforeUnmount",
     "onMounted",
     "onUnmounted",
+    "provide",
     "reactive",
     "ref",
     "shallowRef",
@@ -113,6 +119,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "toRefs",
     "toValue",
     "unref",
+    "useSlots",
     "watch",
     "watchEffect",
 ];
@@ -121,10 +128,6 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
 /// there is a way without it.
 fn missing_hint(name: &str) -> &'static str {
     match name {
-        "provide" | "inject" => ": pass the value down as a prop",
-        "useSlots" => {
-            ": a slot is a prop of the component (`children`, or the slot's name), which `<slot>` shows"
-        }
         "useAttrs" => {
             ": NSH components have no fallthrough attributes; declare each prop with defineProps"
         }
@@ -136,7 +139,15 @@ fn missing_hint(name: &str) -> &'static str {
 }
 
 /// Reads the script `block` of `source`: `<script setup>` when `setup`.
-pub(crate) fn read(source: &str, block: &Block, setup: bool) -> Result<Script, Vec<Diagnostic>> {
+/// `back`: where the compiled file is not beside the `.vue` file (an
+/// `outDir`), the way from it to the `.vue` file's directory (`../../`),
+/// which relative imports of other files then go through.
+pub(crate) fn read(
+    source: &str,
+    block: &Block,
+    setup: bool,
+    back: Option<&str>,
+) -> Result<Script, Vec<Diagnostic>> {
     let base = block.start;
     let content = block.content(source);
     let allocator = Allocator::default();
@@ -155,6 +166,7 @@ pub(crate) fn read(source: &str, block: &Block, setup: bool) -> Result<Script, V
         content,
         base,
         setup,
+        back,
         script: Script::default(),
         ref_functions: BTreeSet::new(),
         reactive_functions: BTreeSet::new(),
@@ -175,6 +187,7 @@ struct Reader<'s> {
     content: &'s str,
     base: usize,
     setup: bool,
+    back: Option<&'s str>,
     script: Script,
     /// The local names of `nsh-vue`'s functions that make refs.
     ref_functions: BTreeSet<String>,
@@ -200,7 +213,25 @@ impl Reader<'_> {
         self.edits.push((span, None));
     }
 
+    /// Points `source`, a relative import of a file other than a `.vue`
+    /// file, through [`Reader::back`] when the compiled file is elsewhere.
+    fn relocate(&mut self, source: &oxc::ast::ast::StringLiteral) {
+        let spec = source.value.as_str();
+        if let Some(back) = self.back
+            && (spec.starts_with("./") || spec.starts_with("../"))
+            && !spec.ends_with(".vue")
+        {
+            self.edits
+                .push((source.span, Some(format!("{:?}", relocate(back, spec)))));
+        }
+    }
+
     fn statement(&mut self, statement: &Statement) {
+        match statement {
+            Statement::ExportAllDeclaration(e) => self.relocate(&e.source),
+            Statement::ExportFromDeclaration(e) => self.relocate(&e.source),
+            _ => {}
+        }
         match statement {
             Statement::ImportDeclaration(import) => {
                 let source = import.source.value.as_str();
@@ -213,8 +244,11 @@ impl Reader<'_> {
                     && source.starts_with('.')
                 {
                     // `./Row.vue` is compiled to `./Row.tsx`, which NSH
-                    // resolves without the extension.
+                    // resolves without the extension. (In an `outDir`, it is
+                    // there too: the directory mirrors the app's.)
                     self.edits.push((import.source.span, Some(format!("{stem:?}"))));
+                } else {
+                    self.relocate(&import.source);
                 }
                 for specifier in import.specifiers.iter().flatten() {
                     let local = specifier.local().name.to_string();
@@ -620,6 +654,28 @@ impl Reader<'_> {
     }
 }
 
+/// `spec`, a relative import in a `.vue` file, as a file at the end of
+/// `back` (`../../`) reaches it: `./probe` is `../../probe`, and the `..`
+/// they make are walked (`../../screens/` and `../shared` is `../../shared`).
+fn relocate(back: &str, spec: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in back.split('/').chain(spec.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let path = parts.join("/");
+    if path.starts_with("..") {
+        path
+    } else {
+        format!("./{path}")
+    }
+}
+
 /// The compiler macro `callee` names, if any.
 fn macro_name<'a>(callee: &'a Expression) -> Option<&'a str> {
     let Expression::Identifier(id) = callee else {
@@ -646,7 +702,7 @@ mod tests {
     fn read_setup(code: &str) -> Result<Script, Vec<Diagnostic>> {
         let source = format!("<script setup lang=\"ts\">{code}</script>");
         let sfc = crate::sfc::parse(&source).unwrap();
-        read(&source, sfc.script_setup.as_ref().unwrap(), true)
+        read(&source, sfc.script_setup.as_ref().unwrap(), true, None)
     }
 
     fn body(script: &Script) -> String {
@@ -678,16 +734,16 @@ mod tests {
     #[test]
     fn what_nsh_vue_does_not_have_is_an_error() {
         let errors =
-            read_setup("\nimport { ref, nextTick, provide } from 'vue'\ndefineExpose({ a: 1 })\n")
+            read_setup("\nimport { ref, onUpdated, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
                 .unwrap_err();
         let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert!(
-            messages.contains(&"`nextTick` is Vue's, and nsh-vue does not have it"),
+            messages.contains(&"`onUpdated` is Vue's, and nsh-vue does not have it"),
             "{messages:?}"
         );
         assert!(
             messages.contains(
-                &"`provide` is Vue's, and nsh-vue does not have it: pass the value down as a prop"
+                &"`useAttrs` is Vue's, and nsh-vue does not have it: NSH components have no fallthrough attributes; declare each prop with defineProps"
             ),
             "{messages:?}"
         );

@@ -1,0 +1,36 @@
+import { open, test } from "nsh/test";
+
+test("a slot shows when the parent passes it, made once", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Body");
+  await app.waitFor("Empty card");
+  await app.waitFor("Footer:");
+  await app.waitFor("Probe");
+  // `v-if="$slots.footer"` asked whether the slot is there without making it.
+  await app.waitFor("Made: 1");
+  if (app.count("Footer:") !== 1) throw new Error("the empty card shows a footer");
+});
+
+test("v-show hides and shows without remaking", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Peekaboo");
+  await app.press("Toggle");
+  await app.waitUntil(() => !app.shows("Peekaboo") && !app.shows("Flexed"));
+  await app.press("Toggle");
+  await app.waitUntil(() => app.shows("Peekaboo") && app.shows("Flexed"));
+});
+
+test("nextTick finds what a v-if just made", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Reveal");
+  await app.waitFor("Field: found");
+});
+
+test("inject reads the nearest provider, slotted children included", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Tabs parent: none");
+  await app.waitFor("One in Tabs");
+  await app.waitFor("Lone in none");
+  await app.press("Add tab");
+  await app.waitFor("Two in Tabs");
+});

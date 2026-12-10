@@ -24,6 +24,7 @@ use std::process::{Command, ExitCode, ExitStatus};
 use std::time::{Duration, SystemTime};
 
 use nsh_vue::files::{self, Outcome};
+use nsh_vue::layout::Layout;
 
 const USAGE: &str = "\
 usage: nsh-vue <nsh command> [args…]   compile the .vue files, then run `nsh <command>`
@@ -89,9 +90,10 @@ fn shown(root: &Path, path: &Path) -> String {
         .into_owned()
 }
 
-/// Compiles the files of `changed` and removes `orphans`. Returns whether
-/// every file compiled.
-fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
+/// Compiles the files of `changed` where `layout` puts them and removes
+/// `orphans`. Returns whether every file compiled.
+fn run(layout: &Layout, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
+    let root = layout.root();
     let mut ok = true;
     // Read again each time: NSH rewrites the declarations when the app's
     // nsh or nshm change.
@@ -101,7 +103,7 @@ fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
         nsh_vue::Components::of_app(root)
     };
     for vue in changed {
-        match files::compile_file(vue, &shown(root, vue), components.as_ref()) {
+        match files::compile_file(layout, vue, &shown(root, vue), components.as_ref()) {
             Ok(Outcome::Written(out)) => println!("wrote {}", shown(root, &out)),
             Ok(Outcome::Unchanged) => {}
             Err(errors) => {
@@ -111,8 +113,13 @@ fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
         }
     }
     for orphan in orphans {
+        let why = if layout.source_of(orphan).exists() {
+            "its .vue file compiles to the outDir"
+        } else {
+            "its .vue file is gone"
+        };
         if std::fs::remove_file(orphan).is_ok() {
-            println!("removed {} (its .vue file is gone)", shown(root, orphan));
+            println!("removed {} ({why})", shown(root, orphan));
         }
     }
     ok
@@ -123,6 +130,8 @@ fn run(root: &Path, changed: &[PathBuf], orphans: &[PathBuf]) -> bool {
 #[derive(Default)]
 struct Seen {
     vue: HashMap<PathBuf, SystemTime>,
+    /// Where they were compiled to.
+    layout: Option<Layout>,
     /// Whether the editor files were written.
     synced: bool,
 }
@@ -151,14 +160,40 @@ impl Seen {
     }
 
     fn compile_vue(&mut self, root: &Path) -> bool {
-        let (vue, orphans) = files::scan(root);
+        // Read again each time, so an edited `nsh-vue.json` takes effect.
+        let layout = match Layout::of_app(root) {
+            Ok(layout) => layout,
+            Err(error) => {
+                eprintln!("{error}");
+                return false;
+            }
+        };
+        if self.layout.as_ref() != Some(&layout) {
+            // Another outDir: every file is written again, to it.
+            self.vue.clear();
+            self.layout = Some(layout.clone());
+        }
+        let (vue, orphans) = files::scan(&layout);
         let changed: Vec<PathBuf> = vue
             .iter()
             .filter(|(path, modified)| self.vue.get(path) != Some(modified))
             .map(|(path, _)| path.clone())
             .collect();
+        let paths: Vec<PathBuf> = vue.iter().map(|(path, _)| path.clone()).collect();
         self.vue = vue.into_iter().collect();
-        changed.is_empty() && orphans.is_empty() || run(root, &changed, &orphans)
+        let ok = changed.is_empty() && orphans.is_empty() || run(&layout, &changed, &orphans);
+        match files::write_index(&layout, &paths) {
+            Ok(written) => {
+                for file in written {
+                    println!("wrote {file}");
+                }
+                ok
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                false
+            }
+        }
     }
 }
 
@@ -272,7 +307,12 @@ fn compile(file: &str) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    match nsh_vue::compile(&source, file) {
+    // As it is written in its app: the way back from an outDir.
+    let back = std::fs::canonicalize(file).ok().and_then(|path| {
+        let root = nsh_vue::components::app_root(path.parent()?)?;
+        Layout::of_app(&root).ok()?.back(&path)
+    });
+    match nsh_vue::compile_to(&source, file, None, back.as_deref()) {
         Ok(compiled) => {
             print!("{}", compiled.code);
             ExitCode::SUCCESS

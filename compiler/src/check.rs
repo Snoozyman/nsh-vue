@@ -11,17 +11,22 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::layout::Layout;
+
 /// Moves the errors of one `nsh check` run, compiling each `.vue` file once.
 pub struct Errors {
     root: PathBuf,
+    layout: Layout,
     compiled: HashMap<PathBuf, Option<(String, crate::Compiled)>>,
 }
 
 impl Errors {
     /// For an app at `root`, where `nsh check` runs and names files from.
+    /// Its compiled files are where its `nsh-vue.json` puts them.
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
+            layout: Layout::of_app(root).unwrap_or_else(|_| Layout::beside(root)),
             compiled: HashMap::new(),
         }
     }
@@ -40,12 +45,17 @@ impl Errors {
         let row: u32 = row.trim().parse().ok()?;
         let column: u32 = column.trim().parse().ok()?;
         let tsx = &line[..open];
-        let vue = Path::new(tsx).with_extension("vue");
         let path = self.root.join(tsx);
+        let source = self.layout.source_of(&path);
+        // The `.vue` file as the line names files: from where `nsh check` ran.
+        let vue = source
+            .strip_prefix(&self.root)
+            .map_or_else(|_| source.clone(), Path::to_path_buf);
+        let back = self.layout.back(&source);
         let entry = self
             .compiled
             .entry(path.clone())
-            .or_insert_with(|| compile(&path));
+            .or_insert_with(|| compile(&path, &source, back.as_deref()));
         let (source, compiled) = entry.as_ref()?;
         let (row, column) =
             compiled.original(source, row.checked_sub(1)?, column.checked_sub(1)?)?;
@@ -59,17 +69,17 @@ impl Errors {
     }
 }
 
-/// The `.vue` file of the generated `tsx` and its compiled code, when that
-/// code is still what `tsx` holds (nsh-vue wrote it from this `.vue` file).
-fn compile(tsx: &Path) -> Option<(String, crate::Compiled)> {
+/// The `.vue` file `vue` of the generated `tsx` and its compiled code, when
+/// that code is still what `tsx` holds (nsh-vue wrote it from this `.vue`
+/// file, `back` the way from `tsx` to it).
+fn compile(tsx: &Path, vue: &Path, back: Option<&str>) -> Option<(String, crate::Compiled)> {
     let written = std::fs::read_to_string(tsx).ok()?;
     if !written.starts_with(crate::HEADER) {
         return None;
     }
-    let vue = tsx.with_extension("vue");
-    let source = std::fs::read_to_string(&vue).ok()?;
+    let source = std::fs::read_to_string(vue).ok()?;
     let shown = vue.file_name()?.to_string_lossy().into_owned();
-    let compiled = crate::compile(&source, &shown).ok()?;
+    let compiled = crate::compile_to(&source, &shown, None, back).ok()?;
     (compiled.code == written).then_some((source, compiled))
 }
 

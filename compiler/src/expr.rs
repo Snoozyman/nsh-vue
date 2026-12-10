@@ -61,6 +61,9 @@ pub(crate) struct Rewritten {
     pub helpers: BTreeSet<&'static str>,
     /// It calls `$emit`.
     pub emits: bool,
+    /// The slots it asks about with `$slots.name`, as their props
+    /// (`children` for the default slot).
+    pub slots: Vec<String>,
 }
 
 /// What an expression is used for.
@@ -200,6 +203,18 @@ pub(crate) fn rewrite(
                 (None, Some(Kind::Plain)) => None,
                 (None, None) => match name {
                     "$props" => Some("__props".to_owned()),
+                    "$slots" => {
+                        if let AstKind::StaticMemberExpression(m) = nodes.parent_kind(node) {
+                            let name = m.property.name.as_str();
+                            out.slots.push(if name == "default" {
+                                "children".to_owned()
+                            } else {
+                                crate::codegen::camel(name)
+                            });
+                        }
+                        out.helpers.insert("__slots");
+                        Some("__slots(__props)".to_owned())
+                    }
                     "$emit" => {
                         out.emits = true;
                         Some("__emit".to_owned())
@@ -217,9 +232,6 @@ pub(crate) fn rewrite(
                         let instead = match name {
                             "$attrs" => {
                                 ": NSH components have no fallthrough attributes; declare each prop with defineProps"
-                            }
-                            "$slots" => {
-                                ": a slot is a prop of the component (`children`, or the slot's name), which `<slot>` shows"
                             }
                             "$refs" | "$el" => {
                                 ": declare `const el = ref()` and write `ref=\"el\"` on the element"

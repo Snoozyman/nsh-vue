@@ -1,12 +1,15 @@
-//! Compiling an app's `.vue` files to `.tsx` files beside them
-//! (`Counter.vue` → `Counter.tsx`), which NSH then builds as the app's own
-//! TSX. Only files that start with [`crate::HEADER`] are ever overwritten
-//! or removed, so a hand-written `Counter.tsx` is never lost.
+//! Compiling an app's `.vue` files to `.tsx` files, beside them
+//! (`Counter.vue` → `Counter.tsx`) or in an `outDir` ([`crate::layout`]),
+//! which NSH then builds as the app's own TSX. Only files that start with
+//! [`crate::HEADER`] are ever overwritten or removed, so a hand-written
+//! `Counter.tsx` is never lost.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// The `.tsx` file a `.vue` file compiles to.
+use crate::layout::{self, Layout};
+
+/// The `.tsx` file a `.vue` file compiles to, beside it.
 pub fn output_of(vue: &Path) -> PathBuf {
     vue.with_extension("tsx")
 }
@@ -25,18 +28,25 @@ pub enum Outcome {
     Unchanged,
 }
 
-/// Compiles the `.vue` file at `vue` to its `.tsx`. Errors are
-/// `file:line:column: message` lines, the file named by `shown`.
+/// Compiles the `.vue` file at `vue` to its `.tsx`, where `layout` puts
+/// it. Errors are `file:line:column: message` lines, the file named by
+/// `shown`.
 pub fn compile_file(
+    layout: &Layout,
     vue: &Path,
     shown: &str,
     components: Option<&crate::Components>,
 ) -> Result<Outcome, String> {
     let source =
         std::fs::read_to_string(vue).map_err(|e| format!("{shown}: cannot read it: {e}\n"))?;
-    let compiled = crate::compile_with(&source, shown, components)
+    let back = layout.back(vue);
+    let compiled = crate::compile_to(&source, shown, components, back.as_deref())
         .map_err(|errors| crate::render(&source, shown, &errors))?;
-    let out = output_of(vue);
+    let out = layout.output_of(vue);
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("{shown}: cannot create {}: {e}\n", dir.display()))?;
+    }
     match std::fs::read_to_string(&out) {
         Ok(existing) if existing == compiled.code => return Ok(Outcome::Unchanged),
         Ok(existing) if !existing.starts_with(crate::HEADER) => {
@@ -52,13 +62,16 @@ pub fn compile_file(
     Ok(Outcome::Written(out))
 }
 
-/// The `.vue` files under `dir`, and the `.tsx` files nsh-vue wrote there
-/// whose `.vue` file is gone. Hidden directories, `node_modules` and
-/// `target` are skipped.
-pub fn scan(dir: &Path) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
+/// The `.vue` files of the app `layout` is of, and the `.tsx` files nsh-vue
+/// wrote that it no longer writes: beside a `.vue` file that is gone (or
+/// beside any, with an `outDir`), and in the `outDir`, of a `.vue` file
+/// that is gone. Hidden directories, `node_modules`, `target` and the
+/// `outDir` are not searched for `.vue` files.
+pub fn scan(layout: &Layout) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
     let mut vue = Vec::new();
     let mut orphans = Vec::new();
-    let mut stack = vec![dir.to_path_buf()];
+    let elsewhere = layout.out_dir().is_some();
+    let mut stack = vec![layout.root().to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -71,7 +84,11 @@ pub fn scan(dir: &Path) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
                 continue;
             };
             if kind.is_dir() {
-                if !(name.starts_with('.') || name == "node_modules" || name == "target") {
+                if !(name.starts_with('.')
+                    || name == "node_modules"
+                    || name == "target"
+                    || layout.in_out_dir(&path))
+                {
                     stack.push(path);
                 }
             } else if name.ends_with(".vue") {
@@ -81,16 +98,58 @@ pub fn scan(dir: &Path) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
                     .unwrap_or(SystemTime::UNIX_EPOCH);
                 vue.push((path, modified));
             } else if name.ends_with(".tsx")
-                && !path.with_extension("vue").exists()
+                && (elsewhere || !path.with_extension("vue").exists())
                 && is_generated(&path)
             {
                 orphans.push(path);
             }
         }
     }
+    if let Some(out) = layout.out_dir() {
+        let mut stack = vec![layout.root().join(out)];
+        while let Some(dir) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if entry.file_type().is_ok_and(|k| k.is_dir()) {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "tsx")
+                    && !layout.source_of(&path).exists()
+                    && is_generated(&path)
+                {
+                    orphans.push(path);
+                }
+            }
+        }
+    }
     vue.sort();
     orphans.sort();
     (vue, orphans)
+}
+
+/// Writes the index of the components of `vue` and its declaration
+/// ([`layout::INDEX`], [`layout::INDEX_TYPES`]) when the app has an
+/// `outDir` and they changed. Returns the files written, or why one was not.
+pub fn write_index(layout: &Layout, vue: &[PathBuf]) -> Result<Vec<String>, String> {
+    if layout.out_dir().is_none() {
+        return Ok(Vec::new());
+    }
+    let (index, types) = layout.index(vue);
+    let mut written = Vec::new();
+    for (name, content) in [(layout::INDEX, index), (layout::INDEX_TYPES, types)] {
+        let path = layout.root().join(name);
+        if std::fs::read_to_string(&path).ok().as_deref() == Some(content.as_str()) {
+            continue;
+        }
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, content).map_err(|e| format!("cannot write {name}: {e}"))?;
+        written.push(name.to_owned());
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -112,16 +171,16 @@ mod tests {
         let vue = d.join("Row.vue");
         std::fs::write(&vue, ROW).unwrap();
         assert_eq!(
-            compile_file(&vue, "Row.vue", None),
+            compile_file(&Layout::beside(&d), &vue, "Row.vue", None),
             Ok(Outcome::Written(d.join("Row.tsx")))
         );
         assert!(is_generated(&d.join("Row.tsx")));
-        assert_eq!(compile_file(&vue, "Row.vue", None), Ok(Outcome::Unchanged));
+        assert_eq!(compile_file(&Layout::beside(&d), &vue, "Row.vue", None), Ok(Outcome::Unchanged));
 
         let other = d.join("Card.vue");
         std::fs::write(&other, ROW).unwrap();
         std::fs::write(d.join("Card.tsx"), "export default 1;\n").unwrap();
-        let error = compile_file(&other, "Card.vue", None).unwrap_err();
+        let error = compile_file(&Layout::beside(&d), &other, "Card.vue", None).unwrap_err();
         assert!(error.contains("was not written by nsh-vue"), "{error}");
         assert_eq!(
             std::fs::read_to_string(d.join("Card.tsx")).unwrap(),
@@ -139,10 +198,50 @@ mod tests {
         std::fs::write(d.join(".nsh/Hidden.vue"), ROW).unwrap();
         std::fs::write(d.join("Gone.tsx"), format!("{}\n", crate::HEADER)).unwrap();
         std::fs::write(d.join("Mine.tsx"), "export {};\n").unwrap();
-        let (vue, orphans) = scan(&d);
+        let (vue, orphans) = scan(&Layout::beside(&d));
         let vue: Vec<_> = vue.into_iter().map(|(p, _)| p).collect();
         assert_eq!(vue, [d.join("screens/Home.vue")]);
         assert_eq!(orphans, [d.join("Gone.tsx")]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn an_out_dir_mirrors_the_app() {
+        let d = dir("out");
+        std::fs::create_dir_all(d.join("screens")).unwrap();
+        std::fs::write(d.join(layout::CONFIG), "{ \"outDir\": \"gen\" }").unwrap();
+        let layout = Layout::of_app(&d).unwrap();
+        let home = d.join("screens/Home.vue");
+        std::fs::write(
+            &home,
+            "<script setup>\nimport { Text } from 'nsh'\nimport Row from '../Row.vue'\nimport { store } from './store'\n</script>\n<template><Text>Hi</Text></template>\n",
+        )
+        .unwrap();
+        assert_eq!(
+            compile_file(&layout, &home, "screens/Home.vue", None),
+            Ok(Outcome::Written(d.join("gen/screens/Home.tsx")))
+        );
+        let code = std::fs::read_to_string(d.join("gen/screens/Home.tsx")).unwrap();
+        // `.vue` imports reach the mirrored file; others go back to the app's.
+        assert!(code.contains("import Row from \"../Row\";"), "{code}");
+        assert!(code.contains("import { store } from \"../../screens/store\";"), "{code}");
+        // `gen/` is not searched for `.vue` files; a file nsh-vue wrote beside
+        // a `.vue` file, and one in `gen/` whose `.vue` file is gone, go.
+        std::fs::write(d.join("gen/Gone.tsx"), format!("{}\n", crate::HEADER)).unwrap();
+        std::fs::write(d.join("gen/Stray.vue"), ROW).unwrap();
+        std::fs::write(d.join("screens/Home.tsx"), format!("{}\n", crate::HEADER)).unwrap();
+        let (vue, orphans) = scan(&layout);
+        let vue: Vec<_> = vue.into_iter().map(|(p, _)| p).collect();
+        assert_eq!(vue, std::slice::from_ref(&home));
+        assert_eq!(orphans, [d.join("gen/Gone.tsx"), d.join("screens/Home.tsx")]);
+        // The index of the components.
+        assert_eq!(
+            write_index(&layout, &vue),
+            Ok(vec![layout::INDEX.to_owned(), layout::INDEX_TYPES.to_owned()])
+        );
+        let index = std::fs::read_to_string(d.join(layout::INDEX)).unwrap();
+        assert!(index.contains("export { default as Home } from \"../gen/screens/Home\";"), "{index}");
+        assert_eq!(write_index(&layout, &vue), Ok(Vec::new()));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

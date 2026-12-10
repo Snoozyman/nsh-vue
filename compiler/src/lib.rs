@@ -23,6 +23,7 @@ pub mod components;
 pub mod editor;
 mod expr;
 pub mod files;
+pub mod layout;
 mod script;
 mod sfc;
 mod template;
@@ -140,9 +141,23 @@ pub fn compile_with(
     filename: &str,
     components: Option<&Components>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    compile_to(source, filename, components, None)
+}
+
+/// [`compile_with`], for a compiled file that is not beside its `.vue` file
+/// (an `outDir`, [`layout`]): `back` is the way from the compiled file to
+/// the `.vue` file's directory (`../../`), which its relative imports of
+/// other files (`./store`) then go through. Its imports of `.vue` files
+/// stay as they are, since the `outDir` mirrors the app's directories.
+pub fn compile_to(
+    source: &str,
+    filename: &str,
+    components: Option<&Components>,
+    back: Option<&str>,
+) -> Result<Compiled, Vec<Diagnostic>> {
     let sfc = sfc::parse(source)?;
     let name = component_name(filename);
-    codegen::generate(source, filename, &name, &sfc, components)
+    codegen::generate(source, filename, &name, &sfc, components, back)
 }
 
 /// The errors of `diagnostics` as `file:line:column: message` lines, the
@@ -175,7 +190,7 @@ pub(crate) fn line_column(source: &str, offset: usize) -> (u32, u32) {
 
 /// The component's name: the file's stem in PascalCase (`todo-row.vue` is
 /// `TodoRow`), which NSH's hot updates know it by.
-fn component_name(filename: &str) -> String {
+pub(crate) fn component_name(filename: &str) -> String {
     let stem = std::path::Path::new(filename)
         .file_stem()
         .and_then(|s| s.to_str())

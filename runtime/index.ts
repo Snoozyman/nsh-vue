@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, computed as nshComputed, effect, type Signal, signal, untracked } from "nsh";
+import { batch, cleanup, computed as nshComputed, context, effect, type Signal, signal, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -342,6 +342,77 @@ export function onBeforeUnmount(fn: () => void) {
   cleanup(fn);
 }
 
+/**
+ * A promise that resolves once the view shows what was just written. NSH
+ * applies each write to the views at once, so it is the next microtask:
+ * `await nextTick()` after opening a `v-if` finds its elements made.
+ */
+export function nextTick(): Promise<void>;
+export function nextTick<R>(fn: () => R): Promise<Awaited<R>>;
+export function nextTick(fn?: () => unknown): Promise<unknown> {
+  const done = Promise.resolve();
+  return fn ? done.then(fn) : done;
+}
+
+// --------------------------------------------- components: their setup ---
+
+/** A key of `provide` and `inject` that carries the type of its value. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export interface InjectionKey<T> extends Symbol {}
+
+type Provides = Record<PropertyKey, unknown>;
+
+/** What the components above provide: each component's own on its parent's prototype chain. */
+const Provided = context<Provides | null>(null);
+
+/** The component whose setup runs: its props, what its ancestors provide, and what it provides. */
+interface Frame {
+  props: Record<string, any>;
+  parent: Provides | null;
+  own: Provides | null;
+}
+
+let frame: Frame | null = null;
+
+/** Gives `value` to the components below this one, which `inject(key)` it. */
+export function provide<T, K = InjectionKey<T> | string | number>(
+  key: K,
+  value: K extends InjectionKey<infer V> ? V : T,
+): void {
+  if (!frame) throw new Error("provide() is called in <script setup>, or in a function it calls");
+  frame.own ??= Object.create(frame.parent) as Provides;
+  frame.own[key as PropertyKey] = value;
+}
+
+/**
+ * What the nearest component above provided for `key`, else `defaultValue`
+ * (`defaultValue()` with `treatDefaultAsFactory`). A component that provides
+ * `key` itself still reads its ancestors', as in Vue.
+ */
+export function inject<T>(key: InjectionKey<T> | string): T | undefined;
+export function inject<T>(key: InjectionKey<T> | string, defaultValue: T, treatDefaultAsFactory?: false): T;
+export function inject<T>(key: InjectionKey<T> | string, defaultValue: T | (() => T), treatDefaultAsFactory: true): T;
+export function inject(key: unknown, defaultValue?: unknown, treatDefaultAsFactory = false): unknown {
+  const provides = frame ? frame.parent : untracked(() => Provided());
+  if (provides && (key as PropertyKey) in provides) return provides[key as PropertyKey];
+  if (arguments.length < 2) return undefined;
+  return treatDefaultAsFactory && typeof defaultValue === "function" ? defaultValue() : defaultValue;
+}
+
+/** Whether `inject` can run here: in a component's setup. */
+export function hasInjectionContext(): boolean {
+  return frame !== null;
+}
+
+/** A component's slots, as `$slots` gives them in its template. */
+export type Slots = Readonly<Record<string, ((...args: any[]) => any) | undefined>>;
+
+/** The slots the parent passed this component, as `$slots`: call `useSlots()` in `<script setup>`. */
+export function useSlots(): Slots {
+  if (!frame) throw new Error("useSlots() is called in <script setup>");
+  return __slots(frame.props);
+}
+
 // ----------------------------------------------- the compiler's helpers ---
 
 /** The prop of the listener of `event`: `change` → `onChange`, `update:modelValue` → `onUpdateModelValue`. */
@@ -465,4 +536,59 @@ function displayReplacer(_key: string, value: unknown): unknown {
  */
 export function __setup<T>(fn: () => T): T {
   return untracked(fn);
+}
+
+/**
+ * A component compiled since `provide` came: runs its setup as `__setup` does,
+ * then its template, which `setup` returns as a function, under what the
+ * setup provided. (`__setup` stays for components compiled before; a
+ * runtime older than the compiler fails the build on this import.)
+ */
+export function __component<T>(props: Record<string, any>, setup: () => () => T): T {
+  return untracked(() => {
+    const outer = frame;
+    const current: Frame = { props, parent: Provided(), own: null };
+    frame = current;
+    let render: () => T;
+    try {
+      render = setup();
+    } finally {
+      frame = outer;
+    }
+    const own = current.own;
+    if (!own) return render();
+    // What the setup provided reaches the template's components, and the
+    // slot content the template shows, through NSH's context.
+    return Provided.Provider({
+      value: own,
+      get children() {
+        // The template's element: `T` is what the component returns.
+        return render() as never;
+      },
+    }) as T;
+  });
+}
+
+/**
+ * `$slots`: each slot the parent passed, as a function that shows it (with
+ * the scoped slot's props), `undefined` for one it did not. Asking whether
+ * a slot is there does not make its content: `v-if="$slots.header"`.
+ */
+export function __slots(props: Record<string, any>): Slots {
+  // A slot's prop: `children` for the default slot, else its name in
+  // camelCase, as the compiler names it (`#card-header` is `cardHeader`).
+  const prop = (key: string) =>
+    key === "default" ? "children" : key.replace(/-(\w)/g, (_, c: string) => c.toUpperCase());
+  return new Proxy({} as Slots, {
+    get(_, key) {
+      if (typeof key !== "string" || !(prop(key) in props)) return undefined;
+      return (...args: unknown[]) => {
+        const slot = props[prop(key)];
+        return typeof slot === "function" && args.length > 0 ? slot(...args) : slot;
+      };
+    },
+    has(_, key) {
+      return typeof key === "string" && prop(key) in props;
+    },
+  });
 }
