@@ -1,7 +1,7 @@
 [package]
 name = "nsh-vue"
 description = "Vue single-file components for Native Shell (NSH) apps: compiles .vue files to NSH TSX, with <script setup>, ref and computed on NSH signals."
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 rust-version = "1.97"
 license = "Apache-2.0"
