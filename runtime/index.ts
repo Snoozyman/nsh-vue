@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, computed as nshComputed, context, effect, type Signal, signal, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, effect, type Signal, signal, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -518,6 +518,38 @@ export function __fire(
 function keyMatches(key: unknown, wanted: string): boolean {
   if (typeof key !== "string") return false;
   return key === wanted || (wanted.length === 1 && key.toLowerCase() === wanted.toLowerCase());
+}
+
+/** A value under `v-once`: read once, untracked, so its binding never runs again. */
+export function __once<T>(value: () => T): T {
+  return untracked(value);
+}
+
+/**
+ * The element of a `v-memo="[a, b]"`: `children` gets the dependencies as
+ * one accessor that changes only when one of their values does (as Vue
+ * compares them), which each value under it reads through `__memo`.
+ */
+export function __Memo(props: {
+  deps: () => readonly unknown[];
+  children: (memo: () => readonly unknown[]) => ReturnType<Component>;
+}): ReturnType<Component> {
+  const memo = nshComputed(() => props.deps(), { equals: sameItems });
+  return untracked(() => props.children(memo));
+}
+
+function sameItems(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+}
+
+/**
+ * A value under `v-memo`: its binding follows the memo's dependencies alone,
+ * and reads the value untracked, so it is read again only when one of them
+ * changes.
+ */
+export function __memo<T>(memo: () => unknown, value: () => T): T {
+  memo();
+  return untracked(value);
 }
 
 /** A `v-for` pattern's default: `value`, or the default while it is `undefined` (`{ tags = [] }`). */

@@ -55,3 +55,20 @@ test("@press.once fires once; @press.shift only with Shift held", async () => {
   await app.keyboard.up("shift");
   await app.waitFor("Shifted: 1");
 });
+
+test("v-once reads once; v-memo again only when its dependencies change", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Count");
+  await app.waitFor("Now: 1");
+  await app.waitFor("Start: 0");
+  await app.waitFor("Memo: 0");
+  await app.waitFor("Row 1 picked at 0");
+  await app.press("Step");
+  await app.waitFor("Memo: 1");
+  await app.waitFor("Start: 0");
+  // Only the rows whose `r === selected` changed are read again.
+  await app.press("Pick two");
+  await app.waitFor("Row 1 at 1");
+  await app.waitFor("Row 2 picked at 1");
+  await app.waitFor("Row 3 at 0");
+});

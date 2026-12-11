@@ -146,6 +146,9 @@ struct Gen {
     components: Option<Components>,
     /// The `v-for` rows with a pattern so far, which name their items `__item1`, ….
     rows: usize,
+    /// The `v-once` (`None`) and `v-memo` (its memo's accessor, `__m1`) elements the
+    /// template is in, innermost last.
+    frozen: Vec<Option<String>>,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -245,6 +248,7 @@ pub(crate) fn generate(
         errors: Vec::new(),
         components: components.cloned(),
         rows: 0,
+        frozen: Vec::new(),
     };
     let units = g.units(&nodes);
     g.expression(&units, "    ");
@@ -380,12 +384,34 @@ impl Gen {
                 self.helpers.extend(r.helpers);
                 self.emits |= r.emits;
                 self.slots.extend(r.slots);
-                Some(Expr {
+                let mut e = Expr {
                     source: offset + r.expr_start,
                     code_start: r.code_start,
                     code: r.code,
                     shifts: r.shifts,
-                })
+                };
+                // Under `v-once` or `v-memo`, a value is read untracked: once,
+                // or again only when the memo's dependencies change.
+                if mode == Mode::Value
+                    && let Some(frozen) = self.frozen.last()
+                {
+                    let prefix = match frozen {
+                        None => {
+                            self.helpers.insert("__once");
+                            "__once(() => (".to_owned()
+                        }
+                        Some(memo) => {
+                            self.helpers.insert("__memo");
+                            format!("__memo({memo}, () => (")
+                        }
+                    };
+                    e.code = format!("{prefix}{}))", e.code);
+                    e.code_start += prefix.len();
+                    for (at, _) in &mut e.shifts {
+                        *at += prefix.len();
+                    }
+                }
+                Some(e)
             }
             Err(e) => {
                 self.errors.push(e);
@@ -712,6 +738,39 @@ impl Gen {
 
     /// The element itself: its tag, props and children.
     fn element_inner(&mut self, e: &Element, in_for: bool, indent: &str) {
+        // `v-once` and `v-memo`: the element and what is in it read their
+        // values untracked ([`Gen::rewrite_at`]).
+        let frozen = if e.directive("once").is_some() {
+            Some(None)
+        } else if let Some(attr) = e.directive("memo") {
+            // The dependencies, compared by value as Vue does: `__Memo` gives
+            // the element an accessor of them that changes only when one does.
+            let Some(deps) = self.attr_expr(attr, Mode::Value) else {
+                return;
+            };
+            self.rows += 1;
+            let memo = format!("__m{}", self.rows);
+            self.helpers.insert("__Memo");
+            self.out.mark(e.offset);
+            self.out
+                .push(&format!("<__Memo deps={{() => {deps}}}>{{({memo}) => ("));
+            Some(Some(memo))
+        } else {
+            None
+        };
+        let depth = self.frozen.len();
+        let memo = matches!(frozen, Some(Some(_)));
+        if let Some(frozen) = frozen {
+            self.frozen.push(frozen);
+        }
+        self.element_body(e, in_for, indent);
+        self.frozen.truncate(depth);
+        if memo {
+            self.out.push(")}</__Memo>");
+        }
+    }
+
+    fn element_body(&mut self, e: &Element, in_for: bool, indent: &str) {
         let lower = e.tag.to_ascii_lowercase();
         match lower.as_str() {
             "template" => {
@@ -920,6 +979,8 @@ impl Gen {
                     "v-show on a .vue component is not supported: a component takes no class it did not declare; put v-show on an element inside it, or use v-if",
                 ),
                 Some(("show", None, _)) => show = self.attr_expr_at(attr, Mode::Value),
+                // Read by `element_inner`.
+                Some(("once" | "memo", None, m)) if m.is_empty() => {}
                 Some((kind @ ("show" | "html" | "once" | "memo" | "pre" | "cloak"), _, _)) => {
                     let hint = match kind {
                         "show" => ": v-show takes no argument or modifier",

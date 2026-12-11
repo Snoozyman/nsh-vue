@@ -216,6 +216,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 
   `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
 - `v-text="expr"` sets the element's text child.
+- `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
 - `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
 - Slots: `<slot />` renders `props.children`. `<slot name="header" />` renders the `header` prop. Content inside `<slot>` is the fallback, shown when the parent passes nothing. On the parent side, children of a component tag are its default slot. `<template #header>...</template>` passes the `header` prop. `<template #default="row">` passes a scoped slot, whose arguments are what NSH passes.
 - A `<slot>` takes `v-if`, `v-else-if`, `v-else` and `v-for` like an element: `<slot v-if="open" name="header" />`. `v-bind="row"` passes an object's props to a scoped slot, with any `:prop` beside it.
@@ -249,7 +250,7 @@ Exported by `nsh-vue`:
 - `$attrs`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`
-- `v-html`, `v-once`, `v-memo` (errors), and `v-show` on a `.vue` component or a `<template>`
+- `v-html` (an error), and `v-show` on a `.vue` component or a `<template>`
 - `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 
 ## Coming from Vue in the browser

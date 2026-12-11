@@ -549,3 +549,15 @@ fn event_modifiers_wrap_the_listener() {
     assert!(code.contains("onSubmit={__props.go}"), "{code}");
     assert!(code.contains("onTouchStart={function __l(...__args: any[]) { __fire(__l, 0, __props.go, { stop: true }, __args); }}"), "{code}");
 }
+
+#[test]
+fn v_once_and_v_memo_read_values_untracked() {
+    let code = compile(
+        "Frozen.vue",
+        "<script setup>\nimport { Text, View } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(0)\nconst k = ref(0)\n</script>\n<template>\n  <View v-once :title=\"n\"><Text>{{ n }}</Text></View>\n  <Text v-memo=\"[k]\" @press=\"n++\">{{ n }}</Text>\n  <Text>{{ n }}</Text>\n</template>",
+    );
+    assert!(code.contains("<View title={__once(() => (n.value))}>"), "{code}");
+    assert!(code.contains("<Text>{__str(__once(() => (n.value)))}</Text>"), "{code}");
+    assert!(code.contains("<__Memo deps={() => [k.value]}>{(__m1) => (<Text onPress={() => { n.value++\n}}>{__str(__memo(__m1, () => (n.value)))}</Text>)}</__Memo>"), "{code}");
+    assert!(code.contains("<Text>{__str(n.value)}</Text>"), "{code}");
+}
