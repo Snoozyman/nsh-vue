@@ -78,6 +78,26 @@ VS Code and Zed type `.vue` files with the Vue language server (Volar, the offic
 
 Plain `nsh` runs as before without `.nsh-vue/`: the `tsconfig.json` names no file that must exist.
 
+### Testing one component
+
+`nsh-vue test` runs `nsh test`, so a test opens the app (`open("./App.tsx")`) and presses and reads it as any NSH test does. To test one component alone, open `.nsh-vue/mount.tsx`, an entry nsh-vue keeps that shows the component `host.params.component` names with the props in `host.params.props`. It records what the component emits, as `{ event, args }` in a JSON list, in `app.storage()["nsh-vue:emitted"]`:
+
+```ts
+// TodoRow.test.ts
+import { open, test } from "nsh/test";
+
+test("a row emits toggle", async () => {
+  const app = await open("./.nsh-vue/mount.tsx", {
+    host: { params: { component: "TodoRow", props: { todo: { id: 1, title: "Milk", done: false } } } },
+  });
+  await app.press("Done");
+  await app.waitUntil(() => app.storage()["nsh-vue:emitted"] !== undefined);
+  const emitted = JSON.parse(app.storage()["nsh-vue:emitted"]); // [{ event: "toggle", args: [] }]
+});
+```
+
+The props are launch parameters, so they are JSON: no functions, and no slot content. A component that needs those is tested inside the app, or inside a small `.vue` file written for the test. `examples/todos/TodoRow.test.ts` tests a row this way.
+
 Volar checks the script of each `.vue` file, not its template (`"skipTemplateCodegen": true`). It would check a template as Vue's, where `:class` takes an array and `v-model` on `<Input>` binds `modelValue`, and report errors where nsh-vue compiles them to NSH's props. `nsh-vue check` checks templates in the compiled `.tsx`. Imports used only by the template show as unused in the editor; keep them. To have Volar check templates anyway, set `"skipTemplateCodegen": false` in the app's `tsconfig.json`.
 
 ## A complete example

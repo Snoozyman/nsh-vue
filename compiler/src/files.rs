@@ -129,16 +129,19 @@ pub fn scan(layout: &Layout) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
     (vue, orphans)
 }
 
-/// Writes the index of the components of `vue` and its declaration
-/// ([`layout::INDEX`], [`layout::INDEX_TYPES`]) when the app has an
-/// `outDir` and they changed. Returns the files written, or why one was not.
+/// Writes, when they changed, the entry a test opens to show one component
+/// ([`layout::MOUNT`]) and, when the app has an `outDir`, the index of the
+/// components of `vue` and its declaration ([`layout::INDEX`],
+/// [`layout::INDEX_TYPES`]). Returns the files written, or why one was not.
 pub fn write_index(layout: &Layout, vue: &[PathBuf]) -> Result<Vec<String>, String> {
-    if layout.out_dir().is_none() {
-        return Ok(Vec::new());
+    let mut files = vec![(layout::MOUNT, layout.mount(vue))];
+    if layout.out_dir().is_some() {
+        let (index, types) = layout.index(vue);
+        files.push((layout::INDEX, index));
+        files.push((layout::INDEX_TYPES, types));
     }
-    let (index, types) = layout.index(vue);
     let mut written = Vec::new();
-    for (name, content) in [(layout::INDEX, index), (layout::INDEX_TYPES, types)] {
+    for (name, content) in files {
         let path = layout.root().join(name);
         if std::fs::read_to_string(&path).ok().as_deref() == Some(content.as_str()) {
             continue;
@@ -237,10 +240,12 @@ mod tests {
         // The index of the components.
         assert_eq!(
             write_index(&layout, &vue),
-            Ok(vec![layout::INDEX.to_owned(), layout::INDEX_TYPES.to_owned()])
+            Ok(vec![layout::MOUNT.to_owned(), layout::INDEX.to_owned(), layout::INDEX_TYPES.to_owned()])
         );
         let index = std::fs::read_to_string(d.join(layout::INDEX)).unwrap();
         assert!(index.contains("export { default as Home } from \"../gen/screens/Home\";"), "{index}");
+        let mount = std::fs::read_to_string(d.join(layout::MOUNT)).unwrap();
+        assert!(mount.contains("import Home from \"../gen/screens/Home\";\n\n__mountOne({ Home });"), "{mount}");
         assert_eq!(write_index(&layout, &vue), Ok(Vec::new()));
         std::fs::remove_dir_all(&d).unwrap();
     }

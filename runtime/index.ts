@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, type Motion, type MotionName, type MotionSpec, Overlay, type Signal, signal, split, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, host, type Motion, type MotionName, type MotionSpec, mount, Overlay, type Signal, signal, split, Storage, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -595,6 +595,7 @@ export function __handler(event: string): string {
 /** `emit` of `defineEmits`: calls the listener the parent passed as a prop. */
 export function __emits(props: Record<string, any>) {
   return (event: string, ...args: unknown[]) => {
+    (props as Record<PropertyKey, any>)[EMITTED]?.(event, args);
     const listener = props[__handler(event)];
     if (typeof listener === "function") listener(...args);
     else if (Array.isArray(listener)) for (const l of listener) l(...args);
@@ -723,6 +724,35 @@ export function __Teleport(props: { disabled?: boolean; children?: ReturnType<Co
           }),
         );
 }
+
+/**
+ * `.nsh-vue/mount.tsx`, the entry a test opens to show one component alone:
+ * the component `host.params.component` names, with `host.params.props`.
+ * Each event it emits is added to the JSON list in storage under `"nsh-vue:emitted"`, as
+ * `{ event, args }`: the test reads `app.storage()`.
+ */
+export function __mountOne(components: Record<string, (props: any) => ReturnType<Component>>): void {
+  const params = host.params as { component?: string; props?: Record<string, unknown> };
+  const name = params.component;
+  const component = name === undefined ? undefined : components[name];
+  if (!component) {
+    throw new Error(
+      `mount.tsx shows the component \`host.params.component\` names (${JSON.stringify(name)}): one of ${Object.keys(components).join(", ")}`,
+    );
+  }
+  const emitted: { event: string; args: unknown[] }[] = [];
+  const props = {
+    ...params.props,
+    [EMITTED]: (event: string, args: unknown[]) => {
+      emitted.push({ event, args });
+      void Storage.setItem("nsh-vue:emitted", JSON.stringify(emitted));
+    },
+  };
+  mount(() => component(props));
+}
+
+/** Where `__emits` tells the mount entry what the component emits, by its name as emitted. */
+const EMITTED = Symbol("nsh-vue.emitted");
 
 /** What `<Transition>`'s child gets: the motion it moves on, and whether it shows (`v-show`). */
 export interface __TransitionRow {
