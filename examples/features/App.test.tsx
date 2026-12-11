@@ -209,3 +209,56 @@ test("onErrorCaptured: an error no hook stops passes each hook once, then goes o
   await app.wait(100);
   if (!app.texts().includes("Seen on the way: 1")) throw new Error("a hook ran twice");
 });
+
+test("the router pushes a page per navigation; each page keeps its own route and state", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("At: /");
+  await app.waitFor("Home page");
+  await app.press("User 1");
+  await app.waitFor("User 1 (route 1)");
+  await app.press("Like 1");
+  await app.waitFor("Likes 1: 1");
+  await app.press("Next user");
+  await app.waitFor("User 2 (route 2)");
+  await app.waitFor("At: /users/2?from=1");
+  await app.back();
+  await app.waitFor("At: /users/1");
+  // The page under the one popped kept its state, and its route never moved.
+  await app.waitFor("Likes 1: 1");
+  await app.waitFor("User 1 (route 1)");
+  await app.waitFor("Watching 1: 0 changes");
+  await app.press("Back home");
+  await app.waitFor("At: /");
+});
+
+test("<RouterLink> takes a route's name; a redirect goes where it says; no other route, the catch-all", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.press("About us");
+  // A page whose root is a NavPage: its header (the desktops, the web) and its content.
+  await app.waitFor("About page");
+  await app.waitFor("About header");
+  await app.waitFor("At: /about");
+  await app.back();
+  await app.press("Old about");
+  await app.waitFor("At: /about");
+  await app.openWithUrl("nshvue://nope/deeper");
+  await app.waitFor("Not found: nope/deeper");
+});
+
+test("the link that launches the app opens its page, once, over home", async () => {
+  const app = await open("./App.tsx", { ...tall, urlScheme: "nshvue://users/7" });
+  await app.waitFor("User 7 (route 7)");
+  await app.waitFor("At: /users/7");
+  await app.back();
+  await app.waitFor("At: /");
+  await app.waitFor("Home page");
+});
+
+test("a link opened while the app runs pushes its page", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("At: /");
+  await app.openWithUrl("nshvue://users/3");
+  await app.waitFor("User 3 (route 3)");
+  await app.back();
+  await app.waitFor("At: /");
+});

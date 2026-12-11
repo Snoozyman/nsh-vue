@@ -317,6 +317,35 @@ A component calls `const cart = useCart()` and reads `cart.items`, `cart.count`,
 
 The store is made when `defineStore` runs, at its module's top level, so its `computed`s and `watch`es belong to no component and live as long as the app. Pinia makes a store on first use, but on NSH a store made then would go away with the component that used it first. One store's setup that calls another's `useStore()` needs that one defined first. There is no `createPinia`, `$subscribe`, `$onAction`, `$state` or plugins.
 
+### Routing
+
+vue-router's everyday API runs on NSH's own navigation: `<RouterView>` is a `NavStack`, so pages push and go back natively (the header's back button, swipe back, Android's back, the browser's back). Import from `"vue-router"` (in a `.ts` file, add `"vue-router": "nsh-vue"` to `nsh.json`'s `resolve.alias`) or from `nsh-vue`:
+
+```ts
+// router.ts, which App.vue imports (`import "./router"`) so the router is made before the pages show
+import { createRouter } from "vue-router";
+import { Home, NotFound, User } from "#components"; // without an outDir: import Home from "./Home"
+
+export const router = createRouter({
+  routes: [
+    { path: "/", component: Home },
+    { path: "/users/:id", name: "user", component: User, props: true },
+    { path: "/old", redirect: "/" },
+    { path: "/:rest(.*)*", component: NotFound },
+  ],
+});
+```
+
+Templates use `<RouterView />` (`flex-1` unless given a `class`) and `<RouterLink to="/users/3">` or `:to="{ name: 'user', params: { id: 3 } }"` without importing them. `<RouterLink>` is NSH's `Link`, with `activeClass` and `exactActiveClass`. In script, `useRouter()` has `push`, `replace`, `back`, `go(-n)`, `resolve`, `currentRoute`, `getRoutes` and `hasRoute`, and `useRoute()` gives `path`, `fullPath`, `name`, `params`, `query`, `hash` and `meta`. A route takes `path`, `component`, `name`, `redirect`, `props: true` and `meta`. A path is made of text segments, `:param`s and a last `:rest(.*)*`.
+
+Where it differs from vue-router:
+
+- **Each navigation is a page.** Pages stay mounted, with their state, while they are in the stack, so going to `/users/2` from `/users/1` makes a new page above the first, and back shows the first as it was. A page's `useRoute()` is its own and never changes; the components the page makes read it too. Outside `<RouterView>`, `useRoute()` follows the page on top.
+- **No guards, nested routes or named views.** A native back swipe can't be stopped by `beforeEach` or `onBeforeRouteLeave`, so there are none. For a page that must not be left, NSH's `NavPage` has `popOnBack` and `onBackPress`. `children`, `components`, `alias`, regex params and lazy `() => import()` components are errors.
+- **No `history`.** The stack is the history, and `createRouter` takes no `history`. The router made last is the app's; there is no `app.use(router)`.
+- **The address follows the page on top.** The router starts at the app's address (`UrlScheme.url()`: the page's on the web, the link that launched the app) when a route matches it, with `/` under it so back goes home, and else at `/`. A link of the app's scheme (`nsh.json` `"schemes"`) opened while it runs pushes its page: `myapp://users/3` is `/users/3`. A link no route matches is ignored. Once the app claims a scheme, a link can open any route with any params, so a page treats its params as untrusted input. On the web, the router replaces the address as the top page changes. That is untested so far: the tests run headless, which has no address bar. On the web, an app served from a sub-path or as `/index.html` starts at the route that path matches, which is the catch-all if there is one.
+- A page's root may be a `<NavPage>` for its title and header. NSH drops a `NavPage`'s content when a context provider stands between it and its stack, so a page whose root is a `NavPage` can't call `provide()` or `onErrorCaptured()`. Each of those puts a provider around the page.
+
 ## Not supported
 
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.

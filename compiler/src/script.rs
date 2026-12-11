@@ -202,6 +202,21 @@ const PINIA: &str = "pinia";
 
 /// What `"pinia"` gives in a .vue file: the runtime's stores, not Vue's.
 const PINIA_EXPORTS: &[&str] = &["StoreApi", "StoreDefinition", "defineStore", "storeToRefs"];
+const VUE_ROUTER: &str = "vue-router";
+
+/// What `"vue-router"` gives in a .vue file: nsh-vue's router, on NSH's navigation stack.
+const ROUTER_EXPORTS: &[&str] = &[
+    "RouteLocation",
+    "RouteLocationNormalizedLoaded",
+    "RouteLocationRaw",
+    "RouteRecordRaw",
+    "Router",
+    "RouterLink",
+    "RouterView",
+    "createRouter",
+    "useRoute",
+    "useRouter",
+];
 pub(crate) const RUNTIME: &str = "nsh-vue";
 
 /// What `nsh-vue` (`runtime/index.ts`) exports to apps: what an import
@@ -213,12 +228,20 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "MaybeRefOrGetter",
     "OnCleanup",
     "Ref",
+    "RouteLocation",
+    "RouteLocationNormalizedLoaded",
+    "RouteLocationRaw",
+    "RouteRecordRaw",
+    "Router",
+    "RouterLink",
+    "RouterView",
     "Slots",
     "WatchOptions",
     "WatchStopHandle",
     "StoreApi",
     "StoreDefinition",
     "computed",
+    "createRouter",
     "defineStore",
     "hasInjectionContext",
     "inject",
@@ -244,6 +267,8 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "toValue",
     "unref",
     "useAttrs",
+    "useRoute",
+    "useRouter",
     "useSlots",
     "watch",
     "watchEffect",
@@ -257,6 +282,19 @@ fn missing_hint(name: &str) -> &'static str {
             ": write the component as a .vue file, and mount the app in App.tsx"
         }
         _ => "",
+    }
+}
+
+/// Why a name of vue-router's that nsh-vue does not have is not needed.
+fn router_hint(name: &str) -> &'static str {
+    match name {
+        "createWebHistory" | "createWebHashHistory" | "createMemoryHistory" => {
+            ": its history is NSH's navigation stack, so `createRouter` takes no `history`"
+        }
+        "onBeforeRouteLeave" | "onBeforeRouteUpdate" => {
+            ": a native back swipe can't be stopped by a guard; a param change is a new page"
+        }
+        _ => ": it has `createRouter`, `useRouter`, `useRoute`, `<RouterView>` and `<RouterLink>`",
     }
 }
 
@@ -363,9 +401,10 @@ impl Reader<'_> {
         match statement {
             Statement::ImportDeclaration(import) => {
                 let source = import.source.value.as_str();
-                let from = if source == VUE || source == PINIA { RUNTIME } else { source };
-                if source == VUE || source == PINIA {
-                    // `from "vue"` (and `"pinia"`) reads `nsh-vue`'s exports.
+                let ours = source == VUE || source == PINIA || source == VUE_ROUTER;
+                let from = if ours { RUNTIME } else { source };
+                if ours {
+                    // `from "vue"` (and `"pinia"`, `"vue-router"`) reads `nsh-vue`'s exports.
                     self.edits
                         .push((import.source.span, Some(format!("{RUNTIME:?}"))));
                 } else if let Some(stem) = source.strip_suffix(".vue")
@@ -396,8 +435,15 @@ impl Reader<'_> {
                                     "`{name}` is Pinia's, and nsh-vue does not have it: nsh-vue's stores need no plugin; it has `defineStore` and `storeToRefs`"
                                 ),
                             );
+                        } else if source == VUE_ROUTER && !ROUTER_EXPORTS.contains(&name) {
+                            self.error(
+                                s.span,
+                                format!("`{name}` is vue-router's, and nsh-vue does not have it{}", router_hint(name)),
+                            );
                         } else if source == VUE && PINIA_EXPORTS.contains(&name) {
                             self.error(s.span, format!("`{name}` is Pinia's: import it from \"pinia\""));
+                        } else if source == VUE && ROUTER_EXPORTS.contains(&name) {
+                            self.error(s.span, format!("`{name}` is vue-router's: import it from \"vue-router\""));
                         } else if !RUNTIME_EXPORTS.contains(&name) {
                             self.error(
                                 s.span,

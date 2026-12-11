@@ -879,6 +879,12 @@ impl Gen {
             "transition" if !self.bindings.contains_key("Transition") => {
                 return self.transition(e, indent);
             }
+            "router-view" | "routerview" if !self.bindings.contains_key("RouterView") => {
+                return self.router_tag(e, "__RouterView", in_for, indent);
+            }
+            "router-link" | "routerlink" if !self.bindings.contains_key("RouterLink") => {
+                return self.router_tag(e, "__RouterLink", in_for, indent);
+            }
             "transition-group" | "transitiongroup" | "keep-alive" | "keepalive" | "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
@@ -887,7 +893,7 @@ impl Gen {
         // The runtime's own tags (`__Dynamic`) keep their name.
         let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition" | "__RouterView" | "__RouterLink") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1225,6 +1231,27 @@ impl Gen {
             self.children(&units, indent);
         }
         self.out.push(&format!("</{tag}>"));
+    }
+
+    /// `<RouterView>` and `<RouterLink>`, which a template has without importing
+    /// them, as in Vue with vue-router: the runtime's. `<RouterView>` shows the
+    /// route's page itself, so it takes no slot; `<RouterLink>` takes its
+    /// content, not a scoped slot (`custom`).
+    fn router_tag(&mut self, e: &Element, helper: &'static str, in_for: bool, indent: &str) {
+        let name = &helper[2..];
+        if let Some(attr) = e.attrs.iter().find(|a| a.name.starts_with("v-slot") || a.name.starts_with('#')) {
+            return self.error(attr.name_offset, format!("<{name}> takes no scoped slot: {}", if helper == "__RouterView" { "it shows the route's page, a `<NavPage>` for its header" } else { "its content is the link's" }));
+        }
+        if let Some(attr) = e.attrs.iter().find(|a| a.name == "custom" || a.name == "name") {
+            return self.error(attr.name_offset, format!("<{name}> has no `{}`", attr.name));
+        }
+        if helper == "__RouterView" && e.children.iter().any(|c| !matches!(c, Node::Text { text, .. } if text.trim().is_empty())) {
+            return self.error(e.offset, "<RouterView> shows the route's page: it takes no content");
+        }
+        let mut element = e.clone();
+        element.tag = helper.to_owned();
+        self.helpers.insert(helper);
+        self.element_body(&element, in_for, indent);
     }
 
     /// `<Teleport to="body">`: the runtime's `__Teleport`, its children on NSH's

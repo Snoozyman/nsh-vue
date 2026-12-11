@@ -684,3 +684,28 @@ fn pinia_imports_read_nsh_vue_s_stores() {
     assert!(errors.contains("`createPinia` is Pinia's, and nsh-vue does not have it: nsh-vue's stores need no plugin"), "{errors}");
     assert!(errors.contains("`defineStore` is Pinia's: import it from \"pinia\""), "{errors}");
 }
+
+#[test]
+fn router_tags_and_vue_router_imports_are_nsh_vue_s() {
+    let code = compile(
+        "Nav.vue",
+        "<script setup>\nimport { Text, View } from 'nsh'\nimport { useRoute } from 'vue-router'\nconst route = useRoute()\n</script>\n<template><View><router-link to=\"/about\" active-class=\"font-bold\"><Text>About</Text></router-link><RouterView class=\"flex-1\" /><Text>{{ route.path }}</Text></View></template>",
+    );
+    assert!(code.contains("import { useRoute } from \"nsh-vue\";"), "{code}");
+    assert!(code.contains("<__RouterLink to={\"/about\"} activeClass={\"font-bold\"}>"), "{code}");
+    assert!(code.contains("<__RouterView class=\"flex-1\" />"), "{code}");
+    assert!(code.contains("import { __RouterLink, __RouterView, "), "{code}");
+    // Imported, they are the user's own names.
+    let imported = compile(
+        "Nav.vue",
+        "<script setup>\nimport { RouterView } from 'vue-router'\n</script>\n<template><RouterView /></template>",
+    );
+    assert!(imported.contains("<RouterView"), "{imported}");
+    let errors = refuse("<script setup>\nimport { createWebHistory } from 'vue-router'\nimport { useRouter } from 'vue'\n</script>\n<template></template>");
+    assert!(errors.contains("`createWebHistory` is vue-router's, and nsh-vue does not have it: its history is NSH's navigation stack"), "{errors}");
+    assert!(errors.contains("`useRouter` is vue-router's: import it from \"vue-router\""), "{errors}");
+    let errors = refuse("<script setup>\nimport { Text, View } from 'nsh'\n</script>\n<template><View><RouterView><Text /></RouterView><RouterLink to=\"/\" custom /><RouterView v-slot=\"{ Component }\" /></View></template>");
+    assert!(errors.contains("<RouterView> shows the route's page: it takes no content"), "{errors}");
+    assert!(errors.contains("<RouterLink> has no `custom`"), "{errors}");
+    assert!(errors.contains("<RouterView> takes no scoped slot"), "{errors}");
+}

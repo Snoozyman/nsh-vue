@@ -13,6 +13,7 @@ import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
 import Errors from "./Errors.vue";
 import Stores from "./Stores.vue";
+import Routed from "./Routed.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
 import { made } from "./probe";
@@ -62,5 +63,6 @@ async function reveal() {
     <Moving />
     <Errors />
     <Stores />
+    <Routed />
   </View>
 </template>
