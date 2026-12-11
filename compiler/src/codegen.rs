@@ -149,6 +149,12 @@ struct Gen {
     /// The `v-once` (`None`) and `v-memo` (its memo's accessor, `__m1`) elements the
     /// template is in, innermost last.
     frozen: Vec<Option<String>>,
+    /// Where the elements the parent's attributes fall through to start.
+    root: Vec<usize>,
+    /// The template reads `$attrs`.
+    reads_attrs: bool,
+    /// A root element takes the attributes.
+    spreads_attrs: bool,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -161,11 +167,13 @@ fn props_signature(
     models: &[(String, Option<String>)],
     slots: &BTreeSet<String>,
     emits: &script::Emits,
+    root: Option<&str>,
 ) -> String {
     let Some(props_type) = props_type else {
         return "any = {}".to_owned();
     };
-    let mut extra = String::from("{ ");
+    // The attributes every component takes, which fall through to its root.
+    let mut extra = String::from("{ class?: string; style?: unknown; ");
     for slot in slots {
         extra.push_str(&format!("{slot}?: any; "));
     }
@@ -194,7 +202,14 @@ fn props_signature(
         }
     }
     extra.push('}');
-    format!("({props_type}) & {extra}")
+    match root {
+        // The other attributes, typed as the root element's props: they fall
+        // through to it.
+        Some(root) => format!(
+            "({props_type}) & {extra} & Partial<Omit<Parameters<typeof {root}>[0], keyof ({props_type}) | keyof {extra}>>"
+        ),
+        None => format!("({props_type}) & {extra}"),
+    }
 }
 
 pub(crate) fn generate(
@@ -221,7 +236,7 @@ pub(crate) fn generate(
         imports.extend(s.imports.iter().map(|(k, v)| (k.clone(), v.clone())));
         helpers.extend(s.helpers.iter().copied());
     }
-    for reserved in ["__props", "__emit"] {
+    for reserved in ["__props", "__emit", "__attrs"] {
         if bindings.contains_key(reserved) {
             let block = sfc.script_setup.as_ref().or(sfc.script.as_ref());
             return Err(vec![Diagnostic::new(
@@ -249,8 +264,27 @@ pub(crate) fn generate(
         components: components.cloned(),
         rows: 0,
         frozen: Vec::new(),
+        root: Vec::new(),
+        reads_attrs: false,
+        spreads_attrs: false,
     };
     let units = g.units(&nodes);
+    // The element the parent's attributes fall through to, as in Vue: the
+    // template's one root element (each of a `v-if` chain's), unless
+    // `defineOptions({ inheritAttrs: false })`.
+    let roots = if setup.inherit_attrs != Some(false) {
+        root_elements(&units)
+    } else {
+        Vec::new()
+    };
+    g.root = roots.iter().map(|e| e.offset).collect();
+    // The tag of the root element, the same in each branch, whose props type
+    // the attributes in the parent's TSX.
+    let root_tag = roots
+        .first()
+        .map(|e| pascal(&e.tag))
+        .filter(|tag| roots.iter().all(|e| pascal(&e.tag) == *tag))
+        .filter(|tag| tag != name && !tag.contains('.') && g.bindings.contains_key(tag));
     g.expression(&units, "    ");
     if !g.errors.is_empty() {
         return Err(g.errors);
@@ -295,6 +329,9 @@ pub(crate) fn generate(
     // parent that calls the component inside a binding (`{Counter}`) does not
     // make it again when that changes.
     g.helpers.insert("__component");
+    if g.spreads_attrs || g.reads_attrs || setup.uses_attrs {
+        g.helpers.insert("__attrsOf");
+    }
     if !g.helpers.is_empty() {
         let list: Vec<&str> = g.helpers.iter().copied().collect();
         out.push(&format!(
@@ -305,7 +342,7 @@ pub(crate) fn generate(
     }
     out.push(&format!(
         "\nexport default function {name}(__props: {}) {{\n",
-        props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits)
+        props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits, root_tag.as_deref())
     ));
     // The setup returns its template as a function, which `__component`
     // calls under what the setup provided (`provide`). (`__setup`, the
@@ -316,6 +353,47 @@ pub(crate) fn generate(
     }
     if g.emits {
         out.push("const __emit = __emits(__props);\n");
+    }
+    if g.spreads_attrs || g.reads_attrs || setup.uses_attrs {
+        // What the component declares, which are not attributes: its props,
+        // slots, models and the listeners of its events.
+        let types: HashMap<String, script::Shape> = module
+            .iter()
+            .chain([&setup])
+            .flat_map(|s| s.types.clone())
+            .collect();
+        let props = match &setup.props_shape {
+            None => Some(Vec::new()),
+            Some(shape) => shape.resolve(&types),
+        };
+        let declared = match (props, &emits) {
+            (Some(mut names), script::Emits::None | script::Emits::Known(_)) => {
+                names.extend(g.slots.iter().cloned());
+                names.push("children".to_owned());
+                for (prop, _) in &setup.models {
+                    names.push(prop.clone());
+                    names.push(handler_name(&format!("update:{prop}")));
+                }
+                if let script::Emits::Known(events) = &emits {
+                    names.extend(events.iter().map(|(e, _)| handler_name(e)));
+                }
+                names.sort();
+                names.dedup();
+                let names: Vec<String> = names.iter().map(|n| json(n)).collect();
+                format!("[{}]", names.join(", "))
+            }
+            _ if g.reads_attrs || setup.uses_attrs => {
+                let what = setup.props_type.as_deref().unwrap_or("defineProps()'s argument");
+                let block = sfc.script_setup.as_ref().map_or(0, |b| b.start);
+                return Err(vec![Diagnostic::new(
+                    block,
+                    format!("$attrs needs the props this component declares, and nsh-vue cannot name the keys of `{what}`: declare its type in this file (an interface or an object type), or list the props"),
+                )]);
+            }
+            // Keys it cannot name: only `class` and `style` fall through.
+            _ => "null".to_owned(),
+        };
+        out.push(&format!("const __attrs = __attrsOf(__props, {declared});\n"));
     }
     for (at, text) in &setup.body {
         out.piece(*at, text);
@@ -384,6 +462,7 @@ impl Gen {
                 self.helpers.extend(r.helpers);
                 self.emits |= r.emits;
                 self.slots.extend(r.slots);
+                self.reads_attrs |= r.attrs;
                 let mut e = Expr {
                     source: offset + r.expr_start,
                     code_start: r.code_start,
@@ -822,6 +901,7 @@ impl Gen {
         let mut text_child: Option<Expr> = None;
         let mut slot_params: Option<(&template::Attr, Option<&str>)> = None;
         let mut show: Option<Expr> = None;
+        let mut root_style: Option<Expr> = None;
         // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
         // checkbox, whether an array holds the value; a radio, whether the
         // model is it. Its `value` is then the model's, not a prop.
@@ -903,6 +983,10 @@ impl Gen {
                             dynamic_class = Some(value);
                             continue;
                         }
+                        "style" if self.root.contains(&e.offset) => {
+                            root_style = Some(value);
+                            continue;
+                        }
                         "ref" => "ref".to_owned(),
                         _ => camel(arg),
                     };
@@ -978,10 +1062,8 @@ impl Gen {
                 // `v-show`: the element stays made and is hidden while the
                 // condition is false (`display: none`, NSH's `hidden` class).
                 // A .vue component takes no `class` it did not declare.
-                Some(("show", None, _)) if vue_component => self.error(
-                    attr.name_offset,
-                    "v-show on a .vue component is not supported: a component takes no class it did not declare; put v-show on an element inside it, or use v-if",
-                ),
+                // On a .vue component, the class falls through to its root
+                // element.
                 Some(("show", None, _)) => show = self.attr_expr_at(attr, Mode::Value),
                 // Read by `element_inner`.
                 Some(("once" | "memo", None, m)) if m.is_empty() => {}
@@ -1011,9 +1093,22 @@ impl Gen {
             }
             self.out.push("}}");
         }
+        // The root element takes the attributes the parent passed that the
+        // component does not declare, after its own props (as Vue merges
+        // them); their `class` and `style` join its own.
+        let root = self.root.contains(&e.offset);
+        if root {
+            self.spreads_attrs = true;
+            self.out.push(" {...__attrs}");
+            if let Some(style) = root_style {
+                self.out.push(" style={[");
+                self.out.expression(&style);
+                self.out.push(", __attrs.style]}");
+            }
+        }
         match (static_class, dynamic_class, show) {
-            (Some(s), None, None) => self.out.push(&format!(" class={}", json(&s))),
-            (None, None, None) => {}
+            (Some(s), None, None) if !root => self.out.push(&format!(" class={}", json(&s))),
+            (None, None, None) if !root => {}
             (s, d, show) => {
                 // `hidden` comes last, so it wins over a `flex` before it.
                 self.helpers.insert("__class");
@@ -1031,6 +1126,10 @@ impl Gen {
                 if let Some(d) = d {
                     sep(&mut self.out);
                     self.out.expression(&d);
+                }
+                if root {
+                    sep(&mut self.out);
+                    self.out.push("__attrs.class");
                 }
                 if let Some(show) = show {
                     sep(&mut self.out);
@@ -1411,6 +1510,20 @@ fn key_names(modifier: &str) -> Vec<String> {
         _ => return vec![pascal(modifier)],
     };
     named.iter().map(|k| (*k).to_owned()).collect()
+}
+
+/// The elements a component's attributes fall through to, as Vue has it: the
+/// template's one root element, or each element of its one `v-if` chain. A
+/// fragment (several roots, a `v-for`, a `<template>`, a `<slot>`) takes none.
+fn root_elements<'n>(units: &[Unit<'n>]) -> Vec<&'n Element> {
+    let element = |e: &'n Element| {
+        (e.tag != "template" && e.tag != "slot" && e.directive("for").is_none()).then_some(e)
+    };
+    match units {
+        [Unit::Node(Node::Element(e))] => element(e).into_iter().collect(),
+        [Unit::Chain(chain)] => chain.iter().map(|e| element(*e)).collect::<Option<Vec<_>>>().unwrap_or_default(),
+        _ => Vec::new(),
+    }
 }
 
 /// Whether `e` is a `<slot>` (written as a child, not an element).

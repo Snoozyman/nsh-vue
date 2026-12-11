@@ -167,7 +167,10 @@ Text always sits inside `<Text>`. Colors are theme tokens, not hex.
 - `withDefaults(defineProps<Props>(), { count: 0 })` gives defaults for props the parent leaves out.
 - `defineEmits<{ change: [value: number] }>()` or `defineEmits(["change"])`. `emit("change", 3)` calls the parent's `@change` listener. The listener prop is `onChange`. `update:modelValue` becomes `onUpdateModelValue`.
 - `defineModel<string>()` (prop `modelValue`) or `defineModel<boolean>("open")`. Writing `model.value = x` notifies the parent's `v-model`. Without a `v-model` from the parent, the component keeps the value itself.
-- `defineOptions` and `defineSlots` are accepted and ignored.
+- Attributes fall through as in Vue. What the parent passes that the component does not declare (as a prop, a slot, a model or an event) goes to its root element: `class` joins the root's classes, `style` its style, and the rest (`testID`, `@press`, any prop) are passed on. A template with several roots, a `v-for` or a `<slot>` at its root takes none. `$attrs` in the template and `useAttrs()` in the script give them, live. `defineOptions({ inheritAttrs: false })` keeps them off the root, to place them with `v-bind="$attrs"`.
+- nsh-vue reads what the component declares from `defineProps`: its type argument (an object type, or an interface or type of the same file, with what it extends), or its array or object. When the type comes from another file it cannot name its keys: only `class` and `style` fall through, and `$attrs` is an error.
+- In `nsh-vue check`, a parent may pass a typed component the props of its root element (a root `<View>`: `testID`, `@press`, …) as attributes.
+- `defineOptions` reads `inheritAttrs`; its other options, and `defineSlots`, are accepted and ignored.
 - `defineExpose`, and a `ref` on a `.vue` component, are errors: nsh-vue gives a parent no handle on a child component. Pass props down and emit events up.
 
 Destructuring the props is an error:
@@ -182,7 +185,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 
 ## Template
 
-- Refs are unwrapped: write `count`, not `count.value`. Props are reachable by name (`{{ title }}`) or as `props.title`. `$props` is the props object and `$emit(...)` emits.
+- Refs are unwrapped: write `count`, not `count.value`. Props are reachable by name (`{{ title }}`) or as `props.title`. `$props` is the props object, `$attrs` the attributes and `$emit(...)` emits.
 - `{{ expr }}` and text must be inside `<Text>`. A value shows as Vue shows it: `true` and `false` as words, a list or an object as indented JSON, nothing for `null`.
 - Tags are PascalCase (`<View>`), or kebab or lowercase (`<my-row>`), which become `MyRow`. Multiple root nodes are allowed.
 - `:prop="expr"` binds a live prop. `prop="text"` passes a string. A bare attribute (`disabled`) is `true`. Kebab-case prop names are camelized (`:read-only` becomes `readOnly`). `v-bind="obj"` spreads an object.
@@ -201,7 +204,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 
   `.self`, `.capture`, `.passive` and `.middle` are errors. Two listeners of one event (`@key-down.enter` and `@key-down.esc`) both run.
 - `v-if`, `v-else-if` and `v-else` become `<If>`. The branch is built when its truthiness flips and keeps its state while shown.
-- `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. It goes on NSH elements; on a `.vue` component, which takes no class it did not declare, or on a `<template>`, it is an error.
+- `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. On a `.vue` component, the class falls through to its root element, so it hides that (a component with several roots, or `inheritAttrs: false`, does not take it). On a `<template>` it is an error.
 - `v-for` takes `item in items`, `(item, index) in items`, `item of items` and `n in 5` (1 to 5). Give `:key="item.id"` when items are replaced by new objects. The item can be taken apart as in Vue: `({ id, user: { name }, tags = [] }, i) in users`, `[first, ...others] in rows`. Each name reads its part of the item where it is used, so a row still follows a change to its item; like the item, the names cannot be assigned.
 - `v-model` depends on the element:
 
@@ -248,10 +251,10 @@ Exported by `nsh-vue`:
 ## Not supported
 
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
-- `$attrs`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit`, `$slots` and `$event` work)
+- `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, and a string in `<component :is>` (a runtime error; bind the component)
-- `v-html` (an error), and `v-show` on a `.vue` component or a `<template>`
+- `v-html` (an error), and `v-show` on a `<template>`
 - `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 
 ## Coming from Vue in the browser

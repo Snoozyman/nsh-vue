@@ -22,7 +22,7 @@ fn panel() -> String {
 fn the_component_is_the_default_export() {
     let code = panel();
     assert!(code.contains(
-        "export default function Panel(__props: ({ title: string; tone?: Tone; items: string[] }) & { children?: any; header?: any; open?: boolean; onClose?: (...args: []) => void; })"
+        "export default function Panel(__props: ({ title: string; tone?: Tone; items: string[] }) & { class?: string; style?: unknown; children?: any; header?: any; open?: boolean; onClose?: (...args: []) => void; }"
     ));
     // Imports and module code at the top; `vue` is nsh-vue.
     assert!(code.contains("import { computed, ref, watch, onMounted } from \"nsh-vue\";"));
@@ -51,7 +51,7 @@ fn template_names() {
     assert!(code.contains("{__str(__props.title)}"));
     assert!(code.contains("{__str(__unref(now).toLocaleTimeString())}"));
     assert!(code.contains(
-        "class={__class(\"gap-2\", { 'bg-muted': loud.value, 'opacity-50': !open.value })}"
+        "class={__class(\"gap-2\", { 'bg-muted': loud.value, 'opacity-50': !open.value }, __attrs.class)}"
     ));
 }
 
@@ -102,7 +102,7 @@ fn text_next_to_an_interpolation_keeps_its_space() {
         "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(1)\n</script>\n<template>\n  <Text>\n    {{ n }}\n    left\n  </Text>\n</template>",
     );
     assert!(
-        code.contains("<Text>{__str(n.value)} left</Text>"),
+        code.contains("{__str(n.value)} left</Text>"),
         "{code}"
     );
 }
@@ -131,10 +131,6 @@ fn unsupported_input_is_refused() {
         (
             "<script setup>import { View } from 'nsh'</script><template><template v-show=\"x\"><View /></template></template>",
             "v-show on a <template> is not supported",
-        ),
-        (
-            "<script setup>import Row from './Row.vue'</script><template><Row v-show=\"x\" /></template>",
-            "v-show on a .vue component is not supported",
         ),
         (
             "<script setup>import { View } from 'nsh'</script><template><View @key-down.stop=\"f\" /></template>",
@@ -353,10 +349,10 @@ import Card from \"./Card.vue\"
 #[test]
 fn vue_instance_properties_are_errors() {
     let errors = refuse(
-        "<script setup>\nimport { Text } from \"nsh\"\n</script>\n<template><Text>{{ $attrs.x }}</Text></template>\n",
+        "<script setup>\nimport { Text } from \"nsh\"\n</script>\n<template><Text>{{ $el.x }}</Text></template>\n",
     );
     assert!(
-        errors.contains("`$attrs` is not supported: NSH components have no fallthrough attributes"),
+        errors.contains("`$el` is not supported"),
         "{errors}"
     );
     let errors = refuse(
@@ -418,8 +414,9 @@ fn a_ref_on_a_vue_component_is_an_error() {
 /// The props type of a component whose `<script setup>` is `script`.
 fn props_of(script: &str) -> String {
     let source = format!(
-        "<script setup lang=\"ts\">\nimport {{ Text }} from \"nsh\"\ndefineProps<{{ label: string }}>()\n{script}\n</script>\n<template><Text>x</Text></template>\n"
+        "<script setup lang=\"ts\">\nimport {{ Text }} from \"nsh\"\ndefineProps<{{ label: string }}>()\n{script}\n</script>\n<template><Text>x</Text><Text>y</Text></template>\n"
     );
+    // Two roots: no attributes fall through, so the type is the declared one.
     let code = compile("Row.vue", &source);
     let start = code.find("function Row(__props: ").unwrap() + "function Row(__props: ".len();
     let end = code[start..].find(") {\n").unwrap();
@@ -430,29 +427,29 @@ fn props_of(script: &str) -> String {
 fn a_parent_may_pass_the_listener_of_each_declared_event() {
     assert_eq!(
         props_of("defineEmits<{ change: [value: string]; \"item-click\": [] }>()"),
-        "({ label: string }) & { onChange?: (...args: [value: string]) => void; onItemClick?: (...args: []) => void; }"
+        "({ label: string }) & { class?: string; style?: unknown; onChange?: (...args: [value: string]) => void; onItemClick?: (...args: []) => void; }"
     );
     assert_eq!(
         props_of("const emit = defineEmits<{ (e: \"update:value\", n: number): void }>()"),
-        "({ label: string }) & { onUpdateValue?: (...args: [n: number]) => void; }"
+        "({ label: string }) & { class?: string; style?: unknown; onUpdateValue?: (...args: [n: number]) => void; }"
     );
     assert_eq!(
         props_of("defineEmits([\"save\"])"),
-        "({ label: string }) & { onSave?: (...args: any[]) => void; }"
+        "({ label: string }) & { class?: string; style?: unknown; onSave?: (...args: any[]) => void; }"
     );
 }
 
 #[test]
 fn without_events_the_props_are_the_declared_ones() {
     // So the component fits `(props: P) => JSX.Element` (a node view).
-    assert_eq!(props_of(""), "({ label: string }) & { }");
+    assert_eq!(props_of(""), "({ label: string }) & { class?: string; style?: unknown; }");
 }
 
 #[test]
 fn events_nsh_vue_cannot_name_take_any_listener() {
     assert_eq!(
         props_of("type Emits = { change: [] }\ndefineEmits<Emits>()"),
-        "({ label: string }) & { [listener: `on${string}`]: ((...args: any[]) => void) | undefined; }"
+        "({ label: string }) & { class?: string; style?: unknown; [listener: `on${string}`]: ((...args: any[]) => void) | undefined; }"
     );
 }
 
@@ -469,7 +466,7 @@ fn a_slot_takes_v_if_and_v_for() {
         "{code}"
     );
     assert!(code.contains("<Each of={__list(__props.rows)} key={(row) => row.id}>{(row) => (<>{typeof __props.row === \"function\" ? __props.row({ ...row(), extra: 1 }) : __props.row}</>)}</Each>"), "{code}");
-    assert!(code.contains("{ empty?: any; header?: any; row?: any; }"), "{code}");
+    assert!(code.contains("{ class?: string; style?: unknown; empty?: any; header?: any; row?: any; }"), "{code}");
 }
 
 #[test]
@@ -479,8 +476,8 @@ fn dollar_slots_asks_whether_a_slot_is_there() {
         "<script setup lang=\"ts\">\nimport { View } from \"nsh\";\ndefineProps<{ title?: string }>();\n</script>\n<template>\n  <View v-if=\"$slots.footer || $slots.default\"><slot name=\"footer\" /></View>\n</template>\n",
     );
     assert!(code.contains("<If when={__slots(__props).footer || __slots(__props).default}>"), "{code}");
-    assert!(code.contains("({ title?: string }) & { children?: any; footer?: any; }"), "{code}");
-    assert!(code.contains("import { __component, __slots } from \"nsh-vue\";"), "{code}");
+    assert!(code.contains("({ title?: string }) & { class?: string; style?: unknown; children?: any; footer?: any; }"), "{code}");
+    assert!(code.contains("import { __attrsOf, __class, __component, __slots } from \"nsh-vue\";"), "{code}");
 }
 
 #[test]
@@ -571,4 +568,51 @@ fn v_once_and_v_memo_read_values_untracked() {
     assert!(code.contains("<Text>{__str(__once(() => (n.value)))}</Text>"), "{code}");
     assert!(code.contains("<__Memo deps={() => [k.value]}>{(__m1) => (<Text onPress={() => { n.value++\n}}>{__str(__memo(__m1, () => (n.value)))}</Text>)}</__Memo>"), "{code}");
     assert!(code.contains("<Text>{__str(n.value)}</Text>"), "{code}");
+}
+
+#[test]
+fn attributes_fall_through_to_the_root_element() {
+    // An interface of the file, with what it extends: its keys are props.
+    let code = compile(
+        "Chip.vue",
+        "<script setup lang=\"ts\">\nimport { View } from 'nsh'\ninterface Base { tone?: string }\ninterface Props extends Base { label: string }\ndefineProps<Props & { size?: number }>()\nconst model = defineModel<boolean>('open')\ndefineEmits<{ close: [] }>()\n</script>\n<template>\n  <View class=\"p-2\" :style=\"{ opacity: 1 }\"><slot name=\"icon\" /></View>\n</template>",
+    );
+    assert!(
+        code.contains("const __attrs = __attrsOf(__props, [\"children\", \"icon\", \"label\", \"onClose\", \"onUpdateOpen\", \"open\", \"size\", \"tone\"]);"),
+        "{code}"
+    );
+    assert!(
+        code.contains("<View {...__attrs} style={[{ opacity: 1 }, __attrs.style]} class={__class(\"p-2\", __attrs.class)}>"),
+        "{code}"
+    );
+    // A parent passes the other attributes typed as the root element's props.
+    assert!(code.contains("& Partial<Omit<Parameters<typeof View>[0], keyof (Props & { size?: number }) | keyof { class?: string; style?: unknown; icon?: any; open?: boolean; onClose?: (...args: []) => void; }>>) {"), "{code}");
+    // `defineProps(["a"])`, `$attrs` in the template, and no fallthrough.
+    let code = compile(
+        "Field.vue",
+        "<script setup>\nimport { Input, View } from 'nsh'\ndefineOptions({ inheritAttrs: false })\ndefineProps(['label'])\n</script>\n<template>\n  <View><Input v-bind=\"$attrs\" /></View>\n</template>",
+    );
+    assert!(code.contains("const __attrs = __attrsOf(__props, [\"children\", \"label\"]);"), "{code}");
+    assert!(code.contains("<View>"), "{code}");
+    assert!(code.contains("<Input {...__attrs} />"), "{code}");
+    // A type nsh-vue cannot read: `class` and `style` alone fall through.
+    let code = compile(
+        "Imported.vue",
+        "<script setup lang=\"ts\">\nimport { View } from 'nsh'\nimport type { Props } from './types'\ndefineProps<Props>()\n</script>\n<template>\n  <View />\n</template>",
+    );
+    assert!(code.contains("const __attrs = __attrsOf(__props, null);"), "{code}");
+    // Several roots: nothing falls through, and no `__attrs` is made.
+    let code = compile(
+        "Two.vue",
+        "<script setup>\nimport { View } from 'nsh'\n</script>\n<template>\n  <View />\n  <View />\n</template>",
+    );
+    assert!(!code.contains("__attrs"), "{code}");
+}
+
+#[test]
+fn attrs_of_a_type_nsh_vue_cannot_read_are_an_error() {
+    let errors = refuse(
+        "<script setup lang=\"ts\">\nimport { Text } from 'nsh'\nimport type { Props } from './types'\ndefineProps<Props>()\n</script>\n<template><Text>{{ $attrs.x }}</Text></template>",
+    );
+    assert!(errors.contains("$attrs needs the props this component declares, and nsh-vue cannot name the keys of `Props`"), "{errors}");
 }

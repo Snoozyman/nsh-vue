@@ -63,6 +63,116 @@ pub(crate) struct Script {
     pub emits: Emits,
     /// The `nsh-vue` helpers the code calls.
     pub helpers: BTreeSet<&'static str>,
+    /// The props `defineProps` declares, for telling them from the
+    /// attributes a parent passes (`$attrs`); `None` without `defineProps`.
+    pub props_shape: Option<Shape>,
+    /// The object types the script declares (`interface Props`, `type Props
+    /// = { … }`), to read the props of `defineProps<Props>()`.
+    pub types: HashMap<String, Shape>,
+    /// `defineOptions({ inheritAttrs: false })`.
+    pub inherit_attrs: Option<bool>,
+    /// It imports `useAttrs`.
+    pub uses_attrs: bool,
+}
+
+/// The keys of an object type as the script declares it: its own, and the
+/// types it extends or intersects. `open`: it has keys nsh-vue cannot name
+/// (an index signature, a mapped or imported type).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Shape {
+    pub names: Vec<String>,
+    pub refs: Vec<String>,
+    pub open: bool,
+}
+
+impl Shape {
+    /// Its keys, the types it refers to (in `types`) resolved; `None` when
+    /// one of them cannot be named.
+    pub(crate) fn resolve(&self, types: &HashMap<String, Shape>) -> Option<Vec<String>> {
+        fn walk(
+            shape: &Shape,
+            types: &HashMap<String, Shape>,
+            seen: &mut Vec<String>,
+            out: &mut Vec<String>,
+        ) -> Option<()> {
+            if shape.open {
+                return None;
+            }
+            out.extend(shape.names.iter().cloned());
+            for name in &shape.refs {
+                if seen.contains(name) {
+                    continue;
+                }
+                seen.push(name.clone());
+                walk(types.get(name)?, types, seen, out)?;
+            }
+            Some(())
+        }
+        let mut out = Vec::new();
+        walk(self, types, &mut Vec::new(), &mut out)?;
+        out.sort();
+        out.dedup();
+        Some(out)
+    }
+
+    fn of_type(t: &oxc::ast::ast::TSType) -> Shape {
+        use oxc::ast::ast::TSType;
+        let mut shape = Shape::default();
+        match t {
+            TSType::TSTypeLiteral(l) => shape.members(&l.members),
+            TSType::TSTypeReference(r) => match (&r.type_name, &r.type_arguments) {
+                (oxc::ast::ast::TSTypeName::IdentifierReference(id), None) => {
+                    shape.refs.push(id.name.to_string())
+                }
+                _ => shape.open = true,
+            },
+            TSType::TSIntersectionType(i) => {
+                for part in &i.types {
+                    shape.merge(Shape::of_type(part));
+                }
+            }
+            TSType::TSParenthesizedType(p) => shape = Shape::of_type(&p.type_annotation),
+            _ => shape.open = true,
+        }
+        shape
+    }
+
+    fn of_interface(d: &oxc::ast::ast::TSInterfaceDeclaration) -> Shape {
+        let mut shape = Shape::default();
+        shape.members(&d.body.body);
+        for heritage in &d.extends {
+            match (&heritage.type_name, &heritage.type_arguments) {
+                (oxc::ast::ast::TSTypeName::IdentifierReference(id), None) => {
+                    shape.refs.push(id.name.to_string())
+                }
+                _ => shape.open = true,
+            }
+        }
+        shape
+    }
+
+    fn members(&mut self, members: &[oxc::ast::ast::TSSignature]) {
+        use oxc::ast::ast::TSSignature;
+        for member in members {
+            let key = match member {
+                TSSignature::TSPropertySignature(p) if !p.computed => p.key.static_name(),
+                TSSignature::TSMethodSignature(m) if !m.computed => m.key.static_name(),
+                TSSignature::TSCallSignatureDeclaration(_)
+                | TSSignature::TSConstructSignatureDeclaration(_) => continue,
+                _ => None,
+            };
+            match key {
+                Some(key) => self.names.push(key.to_string()),
+                None => self.open = true,
+            }
+        }
+    }
+
+    fn merge(&mut self, other: Shape) {
+        self.names.extend(other.names);
+        self.refs.extend(other.refs);
+        self.open |= other.open;
+    }
 }
 
 /// The events a component declares with `defineEmits`, for the listener
@@ -119,6 +229,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "toRefs",
     "toValue",
     "unref",
+    "useAttrs",
     "useSlots",
     "watch",
     "watchEffect",
@@ -128,9 +239,6 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
 /// there is a way without it.
 fn missing_hint(name: &str) -> &'static str {
     match name {
-        "useAttrs" => {
-            ": NSH components have no fallthrough attributes; declare each prop with defineProps"
-        }
         "h" | "defineComponent" | "createApp" => {
             ": write the component as a .vue file, and mount the app in App.tsx"
         }
@@ -266,6 +374,9 @@ impl Reader<'_> {
                                 ),
                             );
                         }
+                        if name == "useAttrs" {
+                            self.script.uses_attrs = true;
+                        }
                         if REF_FUNCTIONS.contains(&imported.name.as_str()) {
                             self.ref_functions.insert(local.clone());
                         } else if REACTIVE_FUNCTIONS.contains(&imported.name.as_str()) {
@@ -278,15 +389,37 @@ impl Reader<'_> {
                 self.hoist(import.span);
             }
             Statement::TSTypeAliasDeclaration(d) => {
+                self.declare_type(d.id.name.as_str(), Shape::of_type(&d.type_annotation));
                 if self.setup {
                     self.hoist(d.span);
                 }
             }
             Statement::TSInterfaceDeclaration(d) => {
+                self.declare_type(d.id.name.as_str(), Shape::of_interface(d));
                 if self.setup {
                     self.hoist(d.span);
                 }
             }
+            _ => {}
+        }
+        // An exported type is the script's too.
+        let exported = match statement {
+            Statement::ExportDeclaration(export) => Some(&export.declaration),
+            _ => None,
+        };
+        match exported {
+            Some(Declaration::TSTypeAliasDeclaration(d)) => {
+                self.declare_type(d.id.name.as_str(), Shape::of_type(&d.type_annotation))
+            }
+            Some(Declaration::TSInterfaceDeclaration(d)) => {
+                self.declare_type(d.id.name.as_str(), Shape::of_interface(&**d))
+            }
+            _ => {}
+        }
+        match statement {
+            Statement::ImportDeclaration(_)
+            | Statement::TSTypeAliasDeclaration(_)
+            | Statement::TSInterfaceDeclaration(_) => {}
             Statement::ExportDeclaration(export) if self.setup => match &export.declaration {
                 Declaration::TSTypeAliasDeclaration(_) | Declaration::TSInterfaceDeclaration(_) => {
                     self.hoist(export.span)
@@ -345,6 +478,9 @@ impl Reader<'_> {
                         "defineEmits" | "defineOptions" | "defineSlots" => {
                             if name == "defineEmits" {
                                 self.emits(call);
+                            }
+                            if name == "defineOptions" {
+                                self.options(call);
                             }
                             self.edits.push((s.span, Some(String::new())));
                         }
@@ -581,6 +717,64 @@ impl Reader<'_> {
             && let Some(first) = t.params.first()
         {
             self.script.props_type = Some(self.text(first.span()).to_owned());
+            self.script.props_shape = Some(Shape::of_type(first));
+            return;
+        }
+        // `defineProps(["title"])`, `defineProps({ title: String })`.
+        let mut shape = Shape::default();
+        match call.arguments.first() {
+            None => {}
+            Some(Argument::ArrayExpression(a)) => {
+                for element in &a.elements {
+                    match element {
+                        oxc::ast::ast::ArrayExpressionElement::StringLiteral(s) => {
+                            shape.names.push(s.value.to_string())
+                        }
+                        _ => shape.open = true,
+                    }
+                }
+            }
+            Some(Argument::ObjectExpression(o)) => {
+                for property in &o.properties {
+                    match property {
+                        oxc::ast::ast::ObjectPropertyKind::ObjectProperty(p) if !p.computed => {
+                            match p.key.static_name() {
+                                Some(key) => shape.names.push(key.to_string()),
+                                None => shape.open = true,
+                            }
+                        }
+                        _ => shape.open = true,
+                    }
+                }
+            }
+            Some(_) => shape.open = true,
+        }
+        self.script.props_shape = Some(shape);
+    }
+
+    /// Records a type the script declares, by its name.
+    fn declare_type(&mut self, name: &str, shape: Shape) {
+        self.script.types.insert(name.to_owned(), shape);
+    }
+
+    /// Reads `defineOptions({ inheritAttrs: false })`; the other options have
+    /// no meaning in NSH.
+    fn options(&mut self, call: &oxc::ast::ast::CallExpression) {
+        let Some(Argument::ObjectExpression(o)) = call.arguments.first() else {
+            return;
+        };
+        for property in &o.properties {
+            if let oxc::ast::ast::ObjectPropertyKind::ObjectProperty(p) = property
+                && p.key.static_name().as_deref() == Some("inheritAttrs")
+            {
+                match &p.value {
+                    Expression::BooleanLiteral(b) => self.script.inherit_attrs = Some(b.value),
+                    other => self.error(
+                        other.span(),
+                        "inheritAttrs is `true` or `false`, written as it is",
+                    ),
+                }
+            }
         }
     }
 
@@ -734,7 +928,7 @@ mod tests {
     #[test]
     fn what_nsh_vue_does_not_have_is_an_error() {
         let errors =
-            read_setup("\nimport { ref, onUpdated, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
+            read_setup("\nimport { ref, onUpdated, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
                 .unwrap_err();
         let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert!(
@@ -743,7 +937,7 @@ mod tests {
         );
         assert!(
             messages.contains(
-                &"`useAttrs` is Vue's, and nsh-vue does not have it: NSH components have no fallthrough attributes; declare each prop with defineProps"
+                &"`h` is Vue's, and nsh-vue does not have it: write the component as a .vue file, and mount the app in App.tsx"
             ),
             "{messages:?}"
         );

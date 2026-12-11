@@ -370,6 +370,8 @@ interface Frame {
   props: Record<string, any>;
   parent: Provides | null;
   own: Provides | null;
+  /** Its attributes (`$attrs`), when the compiler gave them. */
+  attrs?: Record<string, any>;
 }
 
 let frame: Frame | null = null;
@@ -406,6 +408,17 @@ export function hasInjectionContext(): boolean {
 
 /** A component's slots, as `$slots` gives them in its template. */
 export type Slots = Readonly<Record<string, ((...args: any[]) => any) | undefined>>;
+
+/**
+ * The attributes the parent passed that this component does not declare as
+ * props, slots, models or events, as `$attrs`: `class`, `style`, listeners
+ * of other events, any other prop. Live: it reads the props as they change.
+ */
+export function useAttrs(): Record<string, any> {
+  if (!frame) throw new Error("useAttrs() is called in <script setup>");
+  if (!frame.attrs) throw new Error("useAttrs(): compile this component again with this nsh-vue");
+  return frame.attrs;
+}
 
 /** The slots the parent passed this component, as `$slots`: call `useSlots()` in `<script setup>`. */
 export function useSlots(): Slots {
@@ -708,4 +721,15 @@ export function __slots(props: Record<string, any>): Slots {
       return typeof key === "string" && prop(key) in props;
     },
   });
+}
+
+/**
+ * A component's attributes (`$attrs`): its props less those it declares
+ * (`declared`), live. `null`: nsh-vue could not name its props (a type it
+ * imports), and only `class` and `style` are attributes.
+ */
+export function __attrsOf(props: Record<string, any>, declared: string[] | null): Record<string, any> {
+  const attrs = declared === null ? split(props, ["class", "style"])[0] : split(props, declared)[1];
+  if (frame) frame.attrs = attrs;
+  return attrs;
 }

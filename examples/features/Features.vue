@@ -8,6 +8,7 @@ import Patterns from "./Patterns.vue";
 import Modifiers from "./Modifiers.vue";
 import Frozen from "./Frozen.vue";
 import Dynamic from "./Dynamic.vue";
+import Attrs from "./Attrs.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
 import { made } from "./probe";
@@ -52,5 +53,6 @@ async function reveal() {
     <Modifiers />
     <Frozen />
     <Dynamic />
+    <Attrs />
   </View>
 </template>

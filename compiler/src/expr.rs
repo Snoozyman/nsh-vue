@@ -68,6 +68,8 @@ pub(crate) struct Rewritten {
     /// The slots it asks about with `$slots.name`, as their props
     /// (`children` for the default slot).
     pub slots: Vec<String>,
+    /// It reads `$attrs`.
+    pub attrs: bool,
 }
 
 /// What an expression is used for.
@@ -232,6 +234,10 @@ pub(crate) fn rewrite(
                         out.emits = true;
                         Some("__emit".to_owned())
                     }
+                    "$attrs" => {
+                        out.attrs = true;
+                        Some("__attrs".to_owned())
+                    }
                     "$event" => {
                         return Err(Diagnostic::new(
                             at,
@@ -243,9 +249,6 @@ pub(crate) fn rewrite(
                     // instance to read them from.
                     _ if name.starts_with('$') => {
                         let instead = match name {
-                            "$attrs" => {
-                                ": NSH components have no fallthrough attributes; declare each prop with defineProps"
-                            }
                             "$refs" | "$el" => {
                                 ": declare `const el = ref()` and write `ref=\"el\"` on the element"
                             }

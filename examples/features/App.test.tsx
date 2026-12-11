@@ -1,7 +1,10 @@
 import { open, test } from "nsh/test";
 
+/** The example shows every feature on one page, taller than a phone. */
+const tall = { height: 4000 };
+
 test("a slot shows when the parent passes it, made once", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.waitFor("Body");
   await app.waitFor("Empty card");
   await app.waitFor("Footer:");
@@ -12,7 +15,7 @@ test("a slot shows when the parent passes it, made once", async () => {
 });
 
 test("v-show hides and shows without remaking", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.waitFor("Peekaboo");
   await app.press("Toggle");
   await app.waitUntil(() => !app.shows("Peekaboo") && !app.shows("Flexed"));
@@ -21,13 +24,13 @@ test("v-show hides and shows without remaking", async () => {
 });
 
 test("nextTick finds what a v-if just made", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.press("Reveal");
   await app.waitFor("Field: found");
 });
 
 test("inject reads the nearest provider, slotted children included", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.waitFor("Tabs parent: none");
   await app.waitFor("One in Tabs");
   await app.waitFor("Lone in none");
@@ -36,7 +39,7 @@ test("inject reads the nearest provider, slotted children included", async () =>
 });
 
 test("v-for patterns read each part of the item, and follow it", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.waitFor("Row 1: Ada is admin, first tag math");
   await app.waitFor("Row 2: Linus is member, first tag none");
   await app.press("Rename");
@@ -44,7 +47,7 @@ test("v-for patterns read each part of the item, and follow it", async () => {
 });
 
 test("@press.once fires once; @press.shift only with Shift held", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.press("Once");
   await app.press("Once");
   await app.waitFor("Once: 1");
@@ -57,7 +60,7 @@ test("@press.once fires once; @press.shift only with Shift held", async () => {
 });
 
 test("v-once reads once; v-memo again only when its dependencies change", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.press("Count");
   await app.waitFor("Now: 1");
   await app.waitFor("Start: 0");
@@ -74,7 +77,7 @@ test("v-once reads once; v-memo again only when its dependencies change", async 
 });
 
 test("<component :is> is made again when `is` changes, not when a prop does", async () => {
-  const app = await open("./App.tsx");
+  const app = await open("./App.tsx", tall);
   await app.waitFor("Pane A: hello");
   await app.waitFor("Pane B: static");
   await app.waitFor("Panes made: 2");
@@ -86,4 +89,17 @@ test("<component :is> is made again when `is` changes, not when a prop does", as
   await app.waitFor("Panes made: 3");
   await app.press("Clear");
   await app.waitUntil(() => !app.shows("Pane B: world") && app.shows("Pane B: static"));
+});
+
+test("attributes a component does not declare fall through to its root", async () => {
+  const app = await open("./App.tsx", tall);
+  // `useAttrs()` sees them; `label` is a prop, not one of them.
+  await app.waitFor("Chip one takes class onPress testID");
+  await app.press("id:chip");
+  await app.waitFor("Chip presses: 1");
+  // v-show on a component: its class falls through to the root and hides it.
+  await app.press("Toggle chip");
+  await app.waitUntil(() => !app.shows("Chip one takes class onPress testID"));
+  await app.press("Toggle chip");
+  await app.waitFor("Chip one takes class onPress testID");
 });
