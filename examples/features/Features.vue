@@ -10,6 +10,7 @@ import Frozen from "./Frozen.vue";
 import Dynamic from "./Dynamic.vue";
 import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
+import Moving from "./Moving.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
 import { made } from "./probe";
@@ -56,5 +57,6 @@ async function reveal() {
     <Dynamic />
     <Attrs />
     <Teleported />
+    <Moving />
   </View>
 </template>

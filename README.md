@@ -220,6 +220,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
   `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
 - `<component :is="current" :title="t" />` shows the component `current` holds (a `shallowRef` of an imported component), with the other props and listeners. It is made again when `current` changes, and only then; `null` shows nothing. `is="Row"` (no colon) is the component `Row` in scope.
 - `<Teleport to="body">` shows its children above the page, outside every parent's layout and clipping, through NSH's `Overlay`: a toast, a popover, a full-screen sheet. They stay the component's children for everything else (provide/inject, events, lifetime). `:disabled="x"` keeps them in place. `body` is the only target, because NSH has one layer above the page; for a modal dialog use `Dialog` from `nsh/base`, which also traps focus and closes on Escape.
+- `<Transition enter="fadeInUp" leave="fadeOut">` animates its child in and out with NSH's motions (the names of `motions`, or `:enter` a `MotionSpec` of your own), played natively. Its child is one element with `v-if` or `v-show`, or a `v-if`/`v-else` chain with `mode="out-in"`. A child that leaves stays until its motion ends, and comes back from there if it is wanted again meanwhile. `appear` plays `enter` on the first render too, and `@after-leave` runs once a child has left. The motion moves the element itself (its style takes the motion's opacity and transform last), so the layout around it does not change. Reduced motion is honored: the motions land at once. Vue's CSS classes (`name`, `*-class`), the JavaScript hooks and `<TransitionGroup>` are errors.
 - `v-text="expr"` sets the element's text child.
 - `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
 - `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
@@ -254,13 +255,13 @@ Exported by `nsh-vue`:
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
-- `<Transition>`, `<KeepAlive>`, `<Suspense>`, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
+- `<KeepAlive>`, `<Suspense>`, `<TransitionGroup>`, `<Transition>` with CSS classes, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
 - `v-html` (an error), and `v-show` on a `<template>`
 - `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 
 ## Coming from Vue in the browser
 
-NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 14 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The six left out draw SVG, render HTML (`v-html`), animate with `<Transition>` or fetch from the network.
+NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 14 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The six left out draw SVG, render HTML (`v-html`), animate with `<Transition>`'s CSS classes or fetch from the network.
 
 | Browser | NSH |
 |---|---|
@@ -275,7 +276,7 @@ NSH draws native views, not HTML, so a template written for the browser changes 
 Other differences:
 
 - Events carry NSH's payload, not a DOM event: `e.target.value` is `e.value` (`e.text` for `@submit`).
-- There is no `alert`, `<Transition>` or double press.
+- There is no `alert` or double press, and `<Transition>` takes NSH's motions (`enter="fadeIn"`), not CSS classes.
 - A `.js` or `.ts` file that imports from `"vue"` (a store) needs `"resolve": { "alias": { "vue": "nsh-vue" } }` in `nsh.json`; `.vue` files are rewritten without it.
 - A component without `lang="ts"` is JavaScript, and `nsh check` skips it, as Vue does.
 

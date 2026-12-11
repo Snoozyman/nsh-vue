@@ -155,6 +155,9 @@ struct Gen {
     reads_attrs: bool,
     /// A root element takes the attributes.
     spreads_attrs: bool,
+    /// The children of `<Transition>`s: where each starts, the row it moves
+    /// with (`__t1`), and whether its `v-show` is the transition's.
+    moving: Vec<(usize, String, bool)>,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -264,6 +267,7 @@ pub(crate) fn generate(
         components: components.cloned(),
         rows: 0,
         frozen: Vec::new(),
+        moving: Vec::new(),
         root: Vec::new(),
         reads_attrs: false,
         spreads_attrs: false,
@@ -850,6 +854,7 @@ impl Gen {
     }
 
     fn element_body(&mut self, e: &Element, in_for: bool, indent: &str) {
+        let moving = self.moving.iter().find(|m| m.0 == e.offset).cloned();
         let lower = e.tag.to_ascii_lowercase();
         match lower.as_str() {
             "template" => {
@@ -869,7 +874,10 @@ impl Gen {
             "teleport" if !self.bindings.contains_key("Teleport") => {
                 return self.teleport(e, in_for, indent);
             }
-            "transition" | "transition-group" | "keep-alive" | "keepalive" | "suspense" => {
+            "transition" if !self.bindings.contains_key("Transition") => {
+                return self.transition(e, indent);
+            }
+            "transition-group" | "transitiongroup" | "keep-alive" | "keepalive" | "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
             _ => {}
@@ -985,7 +993,7 @@ impl Gen {
                             dynamic_class = Some(value);
                             continue;
                         }
-                        "style" if self.root.contains(&e.offset) => {
+                        "style" if self.root.contains(&e.offset) || moving.is_some() => {
                             root_style = Some(value);
                             continue;
                         }
@@ -1102,15 +1110,31 @@ impl Gen {
         if root {
             self.spreads_attrs = true;
             self.out.push(" {...__attrs}");
-            if let Some(style) = root_style {
-                self.out.push(" style={[");
-                self.out.expression(&style);
-                self.out.push(", __attrs.style]}");
-            }
         }
+        // The child of a `<Transition>` takes its motion's style last.
+        let mut styles: Vec<&str> = Vec::new();
+        if root {
+            styles.push("__attrs.style");
+        }
+        let motion_style = moving.as_ref().map(|(_, row, _)| format!("{row}.style"));
+        styles.extend(motion_style.as_deref());
+        if root_style.is_some() || moving.is_some() {
+            self.out.push(" style={[");
+            if let Some(style) = &root_style {
+                self.out.expression(style);
+                self.out.push(", ");
+            }
+            self.out.push(&styles.join(", "));
+            self.out.push("]}");
+        }
+        let hide = moving.as_ref().filter(|(_, _, show)| *show).map(|(_, row, _)| row.clone());
+        // `v-show` under a `<Transition>` hides it once it has left.
+        let show = if hide.is_some() { None } else { show };
         match (static_class, dynamic_class, show) {
-            (Some(s), None, None) if !root => self.out.push(&format!(" class={}", json(&s))),
-            (None, None, None) if !root => {}
+            (Some(s), None, None) if !root && hide.is_none() => {
+                self.out.push(&format!(" class={}", json(&s)))
+            }
+            (None, None, None) if !root && hide.is_none() => {}
             (s, d, show) => {
                 // `hidden` comes last, so it wins over a `flex` before it.
                 self.helpers.insert("__class");
@@ -1138,6 +1162,10 @@ impl Gen {
                     self.out.push("!(");
                     self.out.expression(&show);
                     self.out.push(") && \"hidden\"");
+                }
+                if let Some(row) = &hide {
+                    sep(&mut self.out);
+                    self.out.push(&format!("!{row}.shown() && \"hidden\""));
                 }
                 self.out.push(")}");
             }
@@ -1226,6 +1254,156 @@ impl Gen {
         }
         self.helpers.insert("__Teleport");
         self.element_body(&element, in_for, indent);
+    }
+
+    /// `<Transition>`: the runtime's `__Transition`, which takes over its
+    /// child's condition (`v-if` chain, `v-show`) as `when`, so the child stays
+    /// while its `leave` motion plays. The child's style takes the motion's.
+    fn transition(&mut self, e: &Element, indent: &str) {
+        self.out.mark(e.offset);
+        self.out.push("<__Transition");
+        let mut out_in = false;
+        for attr in &e.attrs {
+            let split = attr.split();
+            match (attr.name.as_str(), split) {
+                ("enter" | "leave", _) => {
+                    let value = attr.value.as_deref().unwrap_or_default();
+                    self.out.push(&format!(" {}={}", attr.name, json(value)));
+                }
+                ("appear", _) => self.out.push(" appear"),
+                ("mode", _) => match attr.value.as_deref() {
+                    Some("out-in") => {
+                        out_in = true;
+                        self.out.push(" mode=\"out-in\"");
+                    }
+                    Some("default") => {}
+                    _ => self.error(
+                        attr.value_offset,
+                        "<Transition> takes `mode=\"out-in\"`, or no mode (both at once); nsh-vue has no `in-out`",
+                    ),
+                },
+                ("name", _) => self.error(
+                    attr.name_offset,
+                    "<Transition> moves with NSH's motions, not CSS classes: name them with `enter=\"fadeIn\" leave=\"fadeOut\"` (or `:enter` a motion of your own)",
+                ),
+                (_, Some(("bind", Some(prop @ ("enter" | "leave" | "appear")), m))) if m.is_empty() => {
+                    if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
+                        self.out.push(&format!(" {prop}={{"));
+                        self.out.expression(&value);
+                        self.out.push("}");
+                    }
+                }
+                (_, Some(("on", Some("after-leave" | "afterLeave"), m))) if m.is_empty() => {
+                    if let Some(handler) = self.attr_expr_at(attr, Mode::Handler) {
+                        self.out.push(" onAfterLeave={");
+                        self.out.expression(&handler);
+                        self.out.push("}");
+                    }
+                }
+                (_, Some(("on", Some(event), _))) => self.error(
+                    attr.name_offset,
+                    format!("<Transition> has no `{event}` event in nsh-vue: it plays NSH's motions, and tells when one has left (`@after-leave`)"),
+                ),
+                _ => self.error(
+                    attr.name_offset,
+                    format!("`{}` on <Transition> is not supported: it takes `enter`, `leave`, `appear`, `mode=\"out-in\"` and `@after-leave`", attr.name),
+                ),
+            }
+        }
+        // Its one child: a `v-if` chain, a `v-show` element, or an element.
+        let units = self.units(&e.children);
+        let units: Vec<&Unit> = units
+            .iter()
+            .filter(|u| !matches!(u, Unit::Node(Node::Text { text, .. }) if text.trim().is_empty()))
+            .collect();
+        let branches: Vec<&Element> = match units.as_slice() {
+            [Unit::Chain(chain)] => chain.clone(),
+            [Unit::Node(Node::Element(child))] => vec![child],
+            _ => {
+                return self.error(
+                    e.offset,
+                    "<Transition> moves one element: put one element (with `v-if` or `v-show`) or one `v-if` chain in it",
+                );
+            }
+        };
+        for child in &branches {
+            let lower = child.tag.to_ascii_lowercase();
+            let why = if matches!(lower.as_str(), "template" | "slot") {
+                Some(format!("a <{}> makes no element to move: put one element in it", child.tag))
+            } else if lower == "component" {
+                Some("<component :is> under <Transition> is not supported: put the <Transition> in the components it shows".to_owned())
+            } else if child.directive("for").is_some() {
+                Some("v-for under <Transition> is a <TransitionGroup>, which nsh-vue does not have".to_owned())
+            } else if branches.len() == 1
+                && child.directive("if").is_none()
+                && child.attrs.iter().any(|a| matches!(a.split(), Some(("bind", Some("key"), _))))
+            {
+                Some("a `:key` change under <Transition> is not supported: show the element with `v-if`".to_owned())
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return self.error(child.offset, why);
+            }
+        }
+        if branches.len() > 1 && !out_in {
+            return self.error(
+                e.offset,
+                "a `v-if`/`v-else` chain under <Transition> needs `mode=\"out-in\"`: nsh-vue lets the next one in once the last has left",
+            );
+        }
+        // `when`: which branch shows.
+        let first = branches[0];
+        let show = first.directive("show").filter(|_| first.directive("if").is_none());
+        self.out.push(" when={() => ");
+        if let Some(attr) = show {
+            let Some(cond) = self.attr_expr_at(attr, Mode::Value) else { return };
+            self.out.push("(");
+            self.out.expression(&cond);
+            self.out.push(") ? 0 : null");
+            self.out.push("} keep");
+        } else if first.directive("if").is_some() {
+            for (i, branch) in branches.iter().enumerate() {
+                let cond = branch.directive("if").or_else(|| branch.directive("else-if"));
+                match cond {
+                    Some(attr) => {
+                        let Some(cond) = self.attr_expr_at(attr, Mode::Value) else { return };
+                        self.out.push("(");
+                        self.out.expression(&cond);
+                        self.out.push(&format!(") ? {i} : "));
+                    }
+                    None => self.out.push(&format!("{i}")),
+                }
+            }
+            if branches.last().is_some_and(|b| b.directive("else").is_none()) {
+                self.out.push("null");
+            }
+            self.out.push("}");
+        } else {
+            self.out.push("0}");
+        }
+        self.rows += 1;
+        let row = format!("__t{}", self.rows);
+        self.helpers.insert("__Transition");
+        self.out.push(&format!(">{{({row}) => "));
+        let inner = format!("{indent}  ");
+        let last = branches.len() - 1;
+        for (i, branch) in branches.iter().enumerate() {
+            if i < last {
+                self.out.push(&format!("{row}.branch === {i} ? ("));
+            } else if last > 0 {
+                self.out.push("(");
+            }
+            self.moving.push((branch.offset, row.clone(), show.is_some()));
+            self.element_inner(branch, false, &inner);
+            self.moving.pop();
+            if i < last {
+                self.out.push(") : ");
+            } else if last > 0 {
+                self.out.push(")");
+            }
+        }
+        self.out.push("}</__Transition>");
     }
 
     /// `<component :is="current">`: the runtime's `__Dynamic`, which makes the
@@ -1550,7 +1728,7 @@ fn key_names(modifier: &str) -> Vec<String> {
 /// fragment (several roots, a `v-for`, a `<template>`, a `<slot>`) takes none.
 fn root_elements<'n>(units: &[Unit<'n>]) -> Vec<&'n Element> {
     let element = |e: &'n Element| {
-        let fragment = matches!(e.tag.to_ascii_lowercase().as_str(), "template" | "slot" | "teleport");
+        let fragment = matches!(e.tag.to_ascii_lowercase().as_str(), "template" | "slot" | "teleport" | "transition");
         (!fragment && e.directive("for").is_none()).then_some(e)
     };
     match units {

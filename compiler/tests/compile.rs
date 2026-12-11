@@ -628,3 +628,47 @@ fn teleport_goes_to_the_layer_above_the_page() {
     let errors = refuse("<script setup>\nimport { Text } from 'nsh'\n</script>\n<template><Teleport to=\"#modals\"><Text>Hi</Text></Teleport></template>");
     assert!(errors.contains("<Teleport> goes to `body`: NSH has one layer above the page"), "{errors}");
 }
+
+#[test]
+fn transition_takes_over_its_childs_condition() {
+    let script = "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'vue'\nconst open = ref(true)\nconst n = ref(0)\n</script>\n";
+    let code = compile(
+        "Note.vue",
+        &format!("{script}<template>\n  <Transition enter=\"fadeInUp\" :leave=\"{{ keyframes: {{ opacity: [1, 0] }} }}\" appear @after-leave=\"n++\">\n    <Text v-if=\"open\" :style=\"{{ padding: 4 }}\">Hi</Text>\n  </Transition>\n</template>"),
+    );
+    for part in [
+        "<__Transition enter=\"fadeInUp\" leave={{ keyframes: { opacity: [1, 0] } }} appear onAfterLeave=",
+        "when={() => (open.value) ? 0 : null}>{(__t1) => <Text style={[{ padding: 4 }, __t1.style]}>Hi</Text>}</__Transition>",
+    ] {
+        assert!(code.contains(part), "{part}\n{code}");
+    }
+    let chain = compile(
+        "Panes.vue",
+        &format!("{script}<template>\n  <Transition mode=\"out-in\">\n    <Text v-if=\"n === 0\">A</Text>\n    <Text v-else-if=\"n === 1\">B</Text>\n    <Text v-else>C</Text>\n  </Transition>\n</template>"),
+    );
+    assert!(chain.contains("when={() => (n.value === 0) ? 0 : (n.value === 1) ? 1 : 2}"), "{chain}");
+    assert!(chain.contains("__t1.branch === 0 ? (<Text style={[__t1.style]}>A</Text>) : __t1.branch === 1 ? ("), "{chain}");
+    let show = compile(
+        "Peek.vue",
+        &format!("{script}<template>\n  <Transition>\n    <Text v-show=\"open\" class=\"p-1\">Hi</Text>\n  </Transition>\n</template>"),
+    );
+    assert!(show.contains("when={() => (open.value) ? 0 : null} keep>"), "{show}");
+    assert!(show.contains("class={__class(\"p-1\", !__t1.shown() && \"hidden\")}"), "{show}");
+    assert!(!show.contains("__attrs"), "{show}");
+
+    for (template, error) in [
+        ("<Transition name=\"fade\"><Text v-if=\"open\">Hi</Text></Transition>", "<Transition> moves with NSH's motions, not CSS classes"),
+        ("<Transition enter-active-class=\"a\"><Text v-if=\"open\">Hi</Text></Transition>", "`enter-active-class` on <Transition> is not supported"),
+        ("<Transition @enter=\"n++\"><Text v-if=\"open\">Hi</Text></Transition>", "<Transition> has no `enter` event in nsh-vue"),
+        ("<Transition><Text v-if=\"open\">A</Text><Text v-else>B</Text></Transition>", "needs `mode=\"out-in\"`"),
+        ("<Transition mode=\"in-out\"><Text v-if=\"open\">A</Text></Transition>", "nsh-vue has no `in-out`"),
+        ("<Transition><Text>A</Text><Text>B</Text></Transition>", "<Transition> moves one element"),
+        ("<Transition><template v-if=\"open\"><Text>A</Text></template></Transition>", "a <template> makes no element to move"),
+        ("<Transition><Text :key=\"n\">A</Text></Transition>", "a `:key` change under <Transition> is not supported"),
+        ("<Transition><Text v-for=\"i in 3\">A</Text></Transition>", "<TransitionGroup>, which nsh-vue does not have"),
+        ("<TransitionGroup><Text v-for=\"i in 3\">A</Text></TransitionGroup>", "<TransitionGroup> is not supported by nsh-vue"),
+    ] {
+        let errors = refuse(&format!("{script}<template>{template}</template>"));
+        assert!(errors.contains(error), "{template}\n{errors}");
+    }
+}

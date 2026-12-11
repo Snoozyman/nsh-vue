@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, effect, Overlay, type Signal, signal, split, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, type Motion, type MotionName, type MotionSpec, Overlay, type Signal, signal, split, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -567,6 +567,124 @@ export function __Teleport(props: { disabled?: boolean; children?: ReturnType<Co
             },
           }),
         );
+}
+
+/** What `<Transition>`'s child gets: the motion it moves on, and whether it shows (`v-show`). */
+export interface __TransitionRow {
+  /** Which branch of the `v-if` chain this is, from 0. */
+  readonly branch: number;
+  /** The motion's `{ opacity, transform }`, which the child's own style takes last. */
+  readonly style: Motion["style"];
+  /** `v-show`: false once it has left, until it enters again. */
+  shown(): boolean;
+}
+
+interface Row {
+  branch: number;
+  leaving: boolean;
+  enter: boolean;
+  motion?: Motion;
+  shown: Signal<boolean>;
+}
+
+/**
+ * `<Transition>`: its child enters with the motion `enter` (`fadeIn`) and
+ * leaves with `leave` (`fadeOut`), NSH's motions, played natively. `when`
+ * says which branch of the `v-if` chain shows (`null`: none). One leaving
+ * stays, as it was, until its motion ends; if it is wanted back meanwhile it
+ * enters again from there. `appear` plays `enter` on the first render too;
+ * `mode: "out-in"` lets the next branch in once the last has left; `keep`
+ * (`v-show`) keeps the child made and hides it once it has left.
+ */
+export function __Transition(props: {
+  when: () => number | null;
+  enter?: MotionName | MotionSpec;
+  leave?: MotionName | MotionSpec;
+  appear?: boolean;
+  mode?: "out-in" | "in-out" | "default";
+  keep?: boolean;
+  onAfterLeave?: () => void;
+  children: (row: __TransitionRow) => ReturnType<Component>;
+}): ReturnType<Component> {
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  const enter = () => props.enter ?? "fadeIn";
+  const leave = () => props.leave ?? "fadeOut";
+  const make = (branch: number, play: boolean, shown = true): Row => ({
+    branch,
+    leaving: false,
+    enter: play,
+    shown: signal(shown),
+  });
+  const first = untracked(props.when);
+  const appear = !!untracked(() => props.appear);
+  const rows = signal<Row[]>(
+    props.keep ? [make(0, appear && first !== null, first !== null)] : first === null ? [] : [make(first, appear)],
+  );
+  const afterLeave = () => untracked(() => props.onAfterLeave?.());
+
+  const goOut = (row: Row) => {
+    row.leaving = true;
+    if (!row.motion) return done(row);
+    row.motion.play(untracked(leave)).then(({ finished }) => {
+      // A motion played since (the row wanted back) ended this one.
+      if (alive && row.leaving && finished) done(row);
+    });
+  };
+  const done = (row: Row) => {
+    row.leaving = false;
+    if (props.keep) row.shown.set(false);
+    else rows.set(untracked(rows).filter((r) => r !== row));
+    afterLeave();
+    if (!props.keep) sync();
+  };
+  const comeBack = (row: Row) => {
+    row.leaving = false;
+    row.shown.set(true);
+    row.motion?.play(untracked(enter));
+  };
+
+  function sync() {
+    const want = untracked(props.when);
+    const list = untracked(rows);
+    if (props.keep) {
+      const row = list[0];
+      if (want === null && row.shown() && !row.leaving) goOut(row);
+      else if (want !== null && (row.leaving || !row.shown())) comeBack(row);
+      return;
+    }
+    const active = list.find((r) => !r.leaving);
+    if (active?.branch === want) return;
+    if (active) goOut(active);
+    if (want === null) return;
+    const back = list.find((r) => r.leaving && r.branch === want);
+    if (back) return comeBack(back);
+    if (untracked(() => props.mode) === "out-in" && untracked(rows).some((r) => r.leaving)) return;
+    rows.set([...untracked(rows), make(want, true)]);
+  }
+
+  let started = false;
+  effect(() => {
+    props.when();
+    if (started) sync();
+    started = true;
+  });
+
+  // A row left before it was made is gone at once (`goOut` without a motion).
+  return Each({
+    get of() {
+      return rows();
+    },
+    children: (row) =>
+      untracked(() => {
+        const r = row();
+        const motion = createMotion(r.enter ? { enter: enter() } : {});
+        r.motion = motion;
+        return props.children({ branch: r.branch, style: motion.style, shown: r.shown });
+      }),
+  });
 }
 
 /** A value under `v-once`: read once, untracked, so its binding never runs again. */

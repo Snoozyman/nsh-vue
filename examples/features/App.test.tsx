@@ -113,3 +113,52 @@ test("<Teleport to=\"body\"> shows its children above the page, unclipped", asyn
   await app.press("Teleport in place");
   await app.waitUntil(() => (app.layout("id:toast")?.y ?? 0) > 500);
 });
+
+/** The app on a held clock: a motion moves only as the test moves the clock. */
+async function held() {
+  const app = await open("./App.tsx", { ...tall, clock: {} });
+  await app.waitFor("Toggle note");
+  app.clock!.pause();
+  return app;
+}
+
+test("<Transition> keeps a v-if child while it leaves, then lets it go", async () => {
+  const app = await held();
+  await app.press("Toggle note");
+  await app.clock!.runFor(50);
+  if (!app.texts().includes("A note that moves")) throw new Error("the note left before its motion played");
+  await app.clock!.runFor(2000);
+  await app.waitUntil(() => !app.texts().includes("A note that moves") && app.texts().includes("Left: 1"));
+});
+
+test("<Transition> takes a leaving child back when it is wanted again", async () => {
+  const app = await held();
+  await app.press("Toggle note");
+  await app.clock!.runFor(50);
+  await app.press("Toggle note");
+  await app.clock!.runFor(2000);
+  if (!app.texts().includes("A note that moves")) throw new Error("the note wanted back is gone");
+  if (!app.texts().includes("Left: 0")) throw new Error(`after-leave ran: ${app.texts().find((t) => t.startsWith("Left"))}`);
+});
+
+test("<Transition mode=\"out-in\"> lets the next branch in once the last has left", async () => {
+  const app = await held();
+  await app.press("Next pane");
+  await app.clock!.runFor(50);
+  const mid = app.texts();
+  if (!mid.includes("First pane") || mid.includes("Second pane")) throw new Error(`mid-switch: ${mid.filter((t) => t.endsWith("pane"))}`);
+  await app.clock!.runFor(2000);
+  await app.waitUntil(() => app.texts().includes("Second pane") && !app.texts().includes("First pane"));
+});
+
+test("<Transition> hides a v-show child once it has left", async () => {
+  const app = await held();
+  await app.press("Toggle peek");
+  await app.clock!.runFor(50);
+  if (app.layout("id:peek")?.hidden !== false) throw new Error(`hidden mid-leave: ${JSON.stringify(app.layout("id:peek"))}`);
+  await app.clock!.runFor(2000);
+  await app.waitUntil(() => { const box = app.layout("id:peek"); return box === null || box.hidden; });
+  await app.press("Toggle peek");
+  await app.clock!.runFor(2000);
+  if (!app.layout("id:peek") || app.layout("id:peek")!.hidden) throw new Error("the peek did not come back");
+});
