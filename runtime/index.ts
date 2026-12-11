@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, effect, type Signal, signal, split, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, effect, Overlay, type Signal, signal, split, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -548,6 +548,25 @@ export function __Dynamic(props: { is: Component<any> | null | undefined | false
     }
     return untracked(() => is(rest));
   };
+}
+
+/**
+ * `<Teleport to="body">`: its children on NSH's layer above the page (an
+ * `Overlay` without an anchor), outside the layout and clipping of the views
+ * around it, while they stay the component's for context, events and
+ * lifetime. `disabled`: in place, where the `<Teleport>` is.
+ */
+export function __Teleport(props: { disabled?: boolean; children?: ReturnType<Component> }): ReturnType<Component> {
+  return () =>
+    props.disabled
+      ? props.children
+      : untracked(() =>
+          Overlay({
+            get children() {
+              return props.children;
+            },
+          }),
+        );
 }
 
 /** A value under `v-once`: read once, untracked, so its binding never runs again. */

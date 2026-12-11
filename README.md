@@ -219,6 +219,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 
   `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
 - `<component :is="current" :title="t" />` shows the component `current` holds (a `shallowRef` of an imported component), with the other props and listeners. It is made again when `current` changes, and only then; `null` shows nothing. `is="Row"` (no colon) is the component `Row` in scope.
+- `<Teleport to="body">` shows its children above the page, outside every parent's layout and clipping, through NSH's `Overlay`: a toast, a popover, a full-screen sheet. They stay the component's children for everything else (provide/inject, events, lifetime). `:disabled="x"` keeps them in place. `body` is the only target, because NSH has one layer above the page; for a modal dialog use `Dialog` from `nsh/base`, which also traps focus and closes on Escape.
 - `v-text="expr"` sets the element's text child.
 - `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
 - `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
@@ -253,7 +254,7 @@ Exported by `nsh-vue`:
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
-- `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, and a string in `<component :is>` (a runtime error; bind the component)
+- `<Transition>`, `<KeepAlive>`, `<Suspense>`, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
 - `v-html` (an error), and `v-show` on a `<template>`
 - `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 

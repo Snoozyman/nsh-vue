@@ -103,3 +103,12 @@ test("attributes a component does not declare fall through to its root", async (
   await app.press("Toggle chip");
   await app.waitFor("Chip one takes class onPress testID");
 });
+
+test("<Teleport to=\"body\"> shows its children above the page, unclipped", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("A toast above the page");
+  if (app.layout("id:toast")?.clipped) throw new Error("the teleported text is clipped");
+  // Disabled, it is in place: in the View of no height that clips it.
+  await app.press("Teleport in place");
+  await app.waitUntil(() => { const box = app.layout("id:toast"); return box === null || box.clipped; });
+});

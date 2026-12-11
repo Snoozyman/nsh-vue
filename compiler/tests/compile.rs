@@ -616,3 +616,15 @@ fn attrs_of_a_type_nsh_vue_cannot_read_are_an_error() {
     );
     assert!(errors.contains("$attrs needs the props this component declares, and nsh-vue cannot name the keys of `Props`"), "{errors}");
 }
+
+#[test]
+fn teleport_goes_to_the_layer_above_the_page() {
+    let code = compile(
+        "Toast.vue",
+        "<script setup>\nimport { Text } from 'nsh'\n</script>\n<template>\n  <Teleport to=\"body\" :disabled=\"off\" defer><Text>Hi</Text></Teleport>\n</template>",
+    );
+    assert!(code.contains("<__Teleport disabled={__props.off}>") && code.contains("</__Teleport>"), "{code}");
+    assert!(!code.contains("__attrs"), "{code}");
+    let errors = refuse("<script setup>\nimport { Text } from 'nsh'\n</script>\n<template><Teleport to=\"#modals\"><Text>Hi</Text></Teleport></template>");
+    assert!(errors.contains("<Teleport> goes to `body`: NSH has one layer above the page"), "{errors}");
+}

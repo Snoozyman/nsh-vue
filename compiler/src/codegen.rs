@@ -866,8 +866,10 @@ impl Gen {
             "component" if !self.bindings.contains_key(&pascal(&e.tag)) => {
                 return self.dynamic(e, in_for, indent);
             }
-            "transition" | "transition-group" | "keep-alive" | "keepalive" | "teleport"
-            | "suspense" => {
+            "teleport" if !self.bindings.contains_key("Teleport") => {
+                return self.teleport(e, in_for, indent);
+            }
+            "transition" | "transition-group" | "keep-alive" | "keepalive" | "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
             _ => {}
@@ -875,7 +877,7 @@ impl Gen {
         // The runtime's own tags (`__Dynamic`) keep their name.
         let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1193,6 +1195,37 @@ impl Gen {
             self.children(&units, indent);
         }
         self.out.push(&format!("</{tag}>"));
+    }
+
+    /// `<Teleport to="body">`: the runtime's `__Teleport`, its children on NSH's
+    /// layer above the page. NSH has that one layer: `body` is the one target.
+    fn teleport(&mut self, e: &Element, in_for: bool, indent: &str) {
+        let mut element = e.clone();
+        element.tag = "__Teleport".to_owned();
+        element.attrs.clear();
+        let mut to = false;
+        for attr in &e.attrs {
+            match (attr.name.as_str(), attr.value.as_deref()) {
+                ("to", Some("body")) => to = true,
+                ("to", _) => {
+                    return self.error(
+                        attr.value_offset,
+                        "<Teleport> goes to `body`: NSH has one layer above the page, where its children show outside the layout around them",
+                    );
+                }
+                (":to" | "v-bind:to", _) => {
+                    return self.error(attr.name_offset, "<Teleport> goes to `body`, written as it is: `to=\"body\"`");
+                }
+                // Vue's `defer` waits for a target made later; NSH's layer is always there.
+                ("defer", _) => {}
+                _ => element.attrs.push(attr.clone()),
+            }
+        }
+        if !to {
+            return self.error(e.offset, "<Teleport> needs `to=\"body\"`");
+        }
+        self.helpers.insert("__Teleport");
+        self.element_body(&element, in_for, indent);
     }
 
     /// `<component :is="current">`: the runtime's `__Dynamic`, which makes the
@@ -1517,7 +1550,8 @@ fn key_names(modifier: &str) -> Vec<String> {
 /// fragment (several roots, a `v-for`, a `<template>`, a `<slot>`) takes none.
 fn root_elements<'n>(units: &[Unit<'n>]) -> Vec<&'n Element> {
     let element = |e: &'n Element| {
-        (e.tag != "template" && e.tag != "slot" && e.directive("for").is_none()).then_some(e)
+        let fragment = matches!(e.tag.to_ascii_lowercase().as_str(), "template" | "slot" | "teleport");
+        (!fragment && e.directive("for").is_none()).then_some(e)
     };
     match units {
         [Unit::Node(Node::Element(e))] => element(e).into_iter().collect(),
