@@ -254,7 +254,8 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 Exported by `nsh-vue`:
 
 - `ref`, `shallowRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`
-- `reactive`, `isReactive`, `toRaw`
+- `reactive`, `isReactive`, `toRaw`, `shallowReactive` (its own keys only), `markRaw` (never made reactive)
+- `readonly` (reads the object as it changes, nested objects too; a write warns and changes nothing), `isReadonly`
 - `computed` (a getter, or `{ get, set }`)
 - `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
 - `watchEffect` (returns a stop function)

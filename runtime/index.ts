@@ -124,9 +124,13 @@ function trigger(target: object, key: PropertyKey) {
   versions.get(target)?.get(key)?.update((n) => n + 1);
 }
 
+/** The objects `markRaw` keeps from being made reactive. */
+const raws = new WeakSet<object>();
+
 /** Whether `reactive` wraps `value`: plain objects and arrays. */
 function wraps(value: unknown): value is object {
   if (typeof value !== "object" || value === null || Object.isFrozen(value)) return false;
+  if (raws.has(value)) return false;
   if (Array.isArray(value)) return true;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
@@ -154,7 +158,7 @@ const handlers: ProxyHandler<any> = {
     }
     track(target, key);
     const value = Reflect.get(target, key, receiver);
-    return wraps(value) ? reactive(value) : value;
+    return wraps(value) && !shallows.has(receiver) ? reactive(value) : value;
   },
   set(target, key, value, receiver) {
     value = toRaw(value);
@@ -213,6 +217,73 @@ export function reactive<T extends object>(object: T): T {
 
 export function isReactive(value: unknown): boolean {
   return typeof value === "object" && value !== null && !!(value as any)[RAW];
+}
+
+/** The `shallowReactive` proxies, whose nested objects stay as they are. */
+const shallows = new WeakSet<object>();
+const shallowProxies = new WeakMap<object, any>();
+
+/** `reactive` for the top level only: its keys are followed, the objects in them are left as they are. */
+export function shallowReactive<T extends object>(object: T): T {
+  if (!wraps(object) || (object as any)[RAW]) return object;
+  let proxy = shallowProxies.get(object);
+  if (!proxy) {
+    shallowProxies.set(object, (proxy = new Proxy(object, handlers)));
+    shallows.add(proxy);
+  }
+  return proxy;
+}
+
+/** Keeps `object` from ever being made reactive (a big immutable list, a class from a library); returns it. */
+export function markRaw<T extends object>(object: T): T {
+  raws.add(object);
+  return object;
+}
+
+/** `T` with every key readonly, nested objects too. */
+export type DeepReadonly<T> = T extends (...args: any[]) => any
+  ? T
+  : T extends object
+    ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+    : T;
+
+const READONLY = Symbol("nsh-vue.readonly");
+const readonlies = new WeakMap<object, any>();
+
+/**
+ * A view of `object` that reads it (a reactive one tracked, nested objects
+ * readonly too) and cannot write it: a write warns and changes nothing, as in
+ * Vue. Give it to code that should only read what you change.
+ */
+export function readonly<T extends object>(object: T): DeepReadonly<T> {
+  if ((object as any)[READONLY]) return object as DeepReadonly<T>;
+  let proxy = readonlies.get(object);
+  if (!proxy) {
+    const refuse = (key: PropertyKey) => {
+      console.warn(`readonly: "${String(key)}" is not written, the object is readonly`);
+      return true;
+    };
+    readonlies.set(
+      object,
+      (proxy = new Proxy(object, {
+        get(target, key) {
+          if (key === READONLY) return true;
+          if (key === RAW) return toRaw(target);
+          const value = Reflect.get(target, key);
+          return typeof value === "object" && value !== null && !raws.has(toRaw(value)) ? readonly(value) : value;
+        },
+        set: (_, key) => refuse(key),
+        deleteProperty: (_, key) => refuse(key),
+        defineProperty: (_, key) => refuse(key),
+      })),
+    );
+  }
+  return proxy;
+}
+
+/** Whether `value` is a `readonly` view. */
+export function isReadonly(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !!(value as any)[READONLY];
 }
 
 /** The plain object behind a `reactive` one. */

@@ -193,7 +193,7 @@ pub(crate) enum Emits {
 const REF_FUNCTIONS: &[&str] = &["ref", "shallowRef", "computed", "toRef", "customRef"];
 
 /// The functions whose result is a reactive object, read as it is.
-const REACTIVE_FUNCTIONS: &[&str] = &["reactive"];
+const REACTIVE_FUNCTIONS: &[&str] = &["reactive", "shallowReactive", "readonly"];
 
 /// Vue's module, which a `.vue` file may import from as it does in Vue:
 /// its imports are `nsh-vue`'s.
@@ -207,6 +207,7 @@ pub(crate) const RUNTIME: &str = "nsh-vue";
 /// What `nsh-vue` (`runtime/index.ts`) exports to apps: what an import
 /// from `"vue"` can name. A test keeps it the runtime's.
 pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
+    "DeepReadonly",
     "ComputedRef",
     "InjectionKey",
     "MaybeRefOrGetter",
@@ -222,7 +223,9 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "hasInjectionContext",
     "inject",
     "isReactive",
+    "isReadonly",
     "isRef",
+    "markRaw",
     "nextTick",
     "onBeforeUnmount",
     "onErrorCaptured",
@@ -230,7 +233,9 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "onUnmounted",
     "provide",
     "reactive",
+    "readonly",
     "ref",
+    "shallowReactive",
     "shallowRef",
     "storeToRefs",
     "toRaw",
