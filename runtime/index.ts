@@ -464,6 +464,18 @@ export function __model<T>(props: Record<string, any>, name: string, options: { 
   } as Ref<T>;
 }
 
+/** A `v-for` pattern's default: `value`, or the default while it is `undefined` (`{ tags = [] }`). */
+export function __fallback<T, D>(value: T, fallback: () => D): Exclude<T, undefined> | D {
+  return value === undefined ? fallback() : (value as Exclude<T, undefined>);
+}
+
+/** A `v-for` pattern's object rest (`{ id, ...rest }`): the item without the keys taken before it. */
+export function __omit<T extends object>(value: T, keys: string[]): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) if (!keys.includes(key)) out[key] = (value as any)[key];
+  return out;
+}
+
 /** `ref` of a setup binding that may or may not be a ref, read in a template. */
 export const __unref = unref;
 

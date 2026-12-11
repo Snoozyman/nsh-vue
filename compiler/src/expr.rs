@@ -20,12 +20,16 @@ use oxc::{
 use crate::{Diagnostic, script::Kind};
 
 /// A name the template itself declares.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Local {
     /// A `v-for` item or index: an NSH accessor, read as `name()`.
     Accessor,
     /// A scoped slot's parameter, or a `v-for` item in its `:key`: as it is.
     Plain,
+    /// A name a `v-for` item's pattern takes out of the item
+    /// (`({ id }) in users`), read where it is used, so the row follows the
+    /// item: `__item0().id`.
+    Path(String),
 }
 
 /// What the names of an expression can be.
@@ -41,7 +45,7 @@ impl Scope<'_> {
             .iter()
             .rev()
             .find(|(n, _)| n == name)
-            .map(|(_, l)| *l)
+            .map(|(_, l)| l.clone())
     }
 }
 
@@ -187,6 +191,15 @@ pub(crate) fn rewrite(
                     Some(format!("{name}()"))
                 }
                 (Some(Local::Plain), _) => None,
+                (Some(Local::Path(path)), _) => {
+                    if write {
+                        return Err(Diagnostic::new(
+                            at,
+                            format!("`{name}` is part of a v-for item: change the list instead"),
+                        ));
+                    }
+                    Some(path)
+                }
                 (None, Some(Kind::Ref)) => Some(format!("{name}.value")),
                 (None, Some(Kind::MaybeRef)) => {
                     if write {

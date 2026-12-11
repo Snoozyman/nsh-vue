@@ -191,7 +191,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 - Events: `@press="onPress"` or `v-on:press` becomes `onPress`. Any event name works (`@open-change` becomes `onOpenChange`). Inline statements receive `$event`: `@change="text = $event.value"`, `@press="count++"`. Each handler takes one event object. Event modifiers (`.stop`, `.prevent`, ...) are an error.
 - `v-if`, `v-else-if` and `v-else` become `<If>`. The branch is built when its truthiness flips and keeps its state while shown.
 - `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. It goes on NSH elements; on a `.vue` component, which takes no class it did not declare, or on a `<template>`, it is an error.
-- `v-for` takes `item in items`, `(item, index) in items`, `item of items` and `n in 5` (1 to 5). Give `:key="item.id"` when items are replaced by new objects. Destructuring aliases in `v-for` are an error.
+- `v-for` takes `item in items`, `(item, index) in items`, `item of items` and `n in 5` (1 to 5). Give `:key="item.id"` when items are replaced by new objects. The item can be taken apart as in Vue: `({ id, user: { name }, tags = [] }, i) in users`, `[first, ...others] in rows`. Each name reads its part of the item where it is used, so a row still follows a change to its item; like the item, the names cannot be assigned.
 - `v-model` depends on the element:
 
   | Element | Binds | Listener |
@@ -239,7 +239,7 @@ Exported by `nsh-vue`:
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`
 - `v-html`, `v-once`, `v-memo` (errors), and `v-show` on a `.vue` component or a `<template>`
-- Event modifiers (errors), destructuring in `v-for` (error), destructuring props (error), static `style="..."` strings (error)
+- Event modifiers (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 
 ## Coming from Vue in the browser
 

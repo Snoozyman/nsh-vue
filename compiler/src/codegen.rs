@@ -144,6 +144,8 @@ struct Gen {
     errors: Vec<Diagnostic>,
     /// The components the app can import, when NSH has declared them.
     components: Option<Components>,
+    /// The `v-for` rows with a pattern so far, which name their items `__item1`, ….
+    rows: usize,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -242,6 +244,7 @@ pub(crate) fn generate(
         out: Out::default(),
         errors: Vec::new(),
         components: components.cloned(),
+        rows: 0,
     };
     let units = g.units(&nodes);
     g.expression(&units, "    ");
@@ -585,16 +588,32 @@ impl Gen {
                 "v-for is `item in items` or `(item, index) in items`",
             );
         };
-        for name in [Some(alias), index].into_iter().flatten() {
-            if !is_identifier(name) {
-                return self.error(
-                    attr.value_offset,
-                    format!(
-                        "`{name}`: a v-for item is a name (take the item apart where you read it)"
-                    ),
-                );
-            }
+        if let Some(index) = index
+            && !is_identifier(index)
+        {
+            return self.error(
+                attr.value_offset,
+                format!("`{index}`: a v-for index is a name"),
+            );
         }
+        // A pattern (`{ id, name }`, `[a, b]`): the row gets the item as
+        // `__itemN`, and each name reads its part where it is used.
+        let pattern = if is_identifier(alias) {
+            None
+        } else {
+            match pattern_names(alias) {
+                Ok(bound) => Some(bound),
+                Err(message) => return self.error(attr.value_offset, message),
+            }
+        };
+        let pattern_at = attr.value_offset + (alias.as_ptr() as usize - value.as_ptr() as usize);
+        let alias = if pattern.is_some() {
+            self.rows += 1;
+            format!("__item{}", self.rows)
+        } else {
+            alias.to_owned()
+        };
+        let alias = alias.as_str();
         let Some(list) = self.rewrite_at(list, attr.value_offset + list_at, Mode::Value) else {
             return;
         };
@@ -608,9 +627,18 @@ impl Gen {
             .iter()
             .find(|a| a.name == ":key" || a.name == "v-bind:key")
         {
-            self.locals.push((alias.to_owned(), Local::Plain));
+            let before = self.locals.len();
+            match &pattern {
+                Some(bound) => {
+                    let Some(locals) = self.pattern_locals(bound, alias, pattern_at) else {
+                        return;
+                    };
+                    self.locals.extend(locals);
+                }
+                None => self.locals.push((alias.to_owned(), Local::Plain)),
+            }
             let key = self.attr_expr(key, Mode::Value);
-            self.locals.pop();
+            self.locals.truncate(before);
             if let Some(key) = key {
                 self.out.push(&format!(" key={{({alias}) => {key}}}"));
             }
@@ -620,7 +648,17 @@ impl Gen {
             None => alias.to_owned(),
         };
         self.out.push(&format!(">{{({params}) => ("));
-        self.locals.push((alias.to_owned(), Local::Accessor));
+        let before = self.locals.len();
+        match &pattern {
+            Some(bound) => {
+                let Some(locals) = self.pattern_locals(bound, &format!("{alias}()"), pattern_at)
+                else {
+                    return;
+                };
+                self.locals.extend(locals);
+            }
+            None => self.locals.push((alias.to_owned(), Local::Accessor)),
+        }
         if let Some(index) = index {
             self.locals.push((index.to_owned(), Local::Accessor));
         }
@@ -631,9 +669,45 @@ impl Gen {
         } else {
             self.element_inner(e, true, &inner);
         }
-        self.locals
-            .truncate(self.locals.len() - 1 - usize::from(index.is_some()));
+        self.locals.truncate(before);
         self.out.push(")}</Each>");
+    }
+
+    /// The names a `v-for` pattern binds, each read from `item` (`__item1()`,
+    /// or `__item1` in the row's key) where it is used. Defaults are the
+    /// template's expressions, read in the scope around the `v-for`.
+    fn pattern_locals(
+        &mut self,
+        bound: &[Bound],
+        item: &str,
+        pattern_at: usize,
+    ) -> Option<Vec<(String, Local)>> {
+        let mut locals = Vec::new();
+        for b in bound {
+            let mut value = item.to_owned();
+            let mut covered = 0;
+            for (prefix, default, at) in &b.defaults {
+                let default = self.scope_rewrite(default, pattern_at + at, Mode::Value)?;
+                self.helpers.insert("__fallback");
+                value = format!(
+                    "__fallback({value}{}, () => ({default}))",
+                    &prefix[covered..]
+                );
+                covered = prefix.len();
+            }
+            value.push_str(&b.path[covered..]);
+            let value = match &b.rest {
+                None => value,
+                Some(Rest::From(n)) => format!("{value}.slice({n})"),
+                Some(Rest::Keys(keys)) => {
+                    self.helpers.insert("__omit");
+                    let keys: Vec<String> = keys.iter().map(|k| json(k)).collect();
+                    format!("__omit({value}, [{}])", keys.join(", "))
+                }
+            };
+            locals.push((b.name.clone(), Local::Path(value)));
+        }
+        Some(locals)
     }
 
     /// The element itself: its tag, props and children.
@@ -1155,17 +1229,163 @@ fn split_for(value: &str) -> Option<(&str, Option<&str>, &str, usize)> {
     let (end, list_at) = split?;
     let lhs = value[..end].trim();
     let list = value[list_at..].trim_end();
-    let lhs = lhs
-        .strip_prefix('(')
-        .and_then(|l| l.strip_suffix(')'))
-        .unwrap_or(lhs);
-    let mut parts = lhs.split(',').map(str::trim);
+    let lhs = match lhs.strip_prefix('(').and_then(|l| l.strip_suffix(')')) {
+        // `(item, i)`, not a pattern in parentheses of its own.
+        Some(inner) if top_level_commas(inner).len() <= 2 => inner,
+        _ => lhs,
+    };
+    let mut parts = top_level_commas(lhs).into_iter().map(str::trim);
     let alias = parts.next().filter(|a| !a.is_empty())?;
     let index = parts.next().filter(|i| !i.is_empty());
     if parts.next().is_some() {
         return None;
     }
     Some((alias, index, list, list_at))
+}
+
+/// `text` split at its commas outside brackets.
+fn top_level_commas(text: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&text[start..]);
+    parts
+}
+
+/// A name a `v-for` pattern binds, and how to read it from the item.
+#[derive(Debug, PartialEq, Eq)]
+struct Bound {
+    name: String,
+    /// What follows the item: `.id`, `[0]`, `.user.name`.
+    path: String,
+    /// The defaults on the way to it, outermost first: (the path they
+    /// default, the default's text and its offset in the pattern).
+    defaults: Vec<(String, String, usize)>,
+    /// A rest element: the keys (`Some`) or the count of items (`None`
+    /// keys, `Some(n)`) its pattern takes before it.
+    rest: Option<Rest>,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+enum Rest {
+    Keys(Vec<String>),
+    From(usize),
+}
+
+/// The names the `v-for` pattern `pattern` (`{ id, user: { name } }`,
+/// `[first, ...others]`) binds, or why it is not supported.
+fn pattern_names(pattern: &str) -> Result<Vec<Bound>, String> {
+    use oxc::{
+        allocator::Allocator,
+        ast::ast::{BindingPattern, Expression, Statement},
+        parser::Parser,
+        span::{GetSpan, SourceType},
+    };
+    let allocator = Allocator::default();
+    let code = format!("(({pattern}) => 0)");
+    let parsed = Parser::new(&allocator, &code, SourceType::ts()).parse();
+    let invalid = || "this v-for pattern does not parse".to_owned();
+    if !parsed.diagnostics.is_empty() {
+        return Err(invalid());
+    }
+    let [Statement::ExpressionStatement(s)] = parsed.program.body.as_slice() else {
+        return Err(invalid());
+    };
+    let Expression::ArrowFunctionExpression(arrow) = s.expression.without_parentheses() else {
+        return Err(invalid());
+    };
+    let [param] = arrow.params.items.as_slice() else {
+        return Err(invalid());
+    };
+    // The pattern's offset in `code`.
+    let base = 2;
+    fn walk(
+        p: &BindingPattern,
+        path: &str,
+        defaults: &[(String, String, usize)],
+        code: &str,
+        base: usize,
+        out: &mut Vec<Bound>,
+    ) -> Result<(), String> {
+        match p {
+            BindingPattern::BindingIdentifier(id) => out.push(Bound {
+                name: id.name.to_string(),
+                path: path.to_owned(),
+                defaults: defaults.to_vec(),
+                rest: None,
+            }),
+            BindingPattern::AssignmentPattern(a) => {
+                let span = a.right.span();
+                let mut defaults = defaults.to_vec();
+                defaults.push((
+                    path.to_owned(),
+                    code[span.start as usize..span.end as usize].to_owned(),
+                    span.start as usize - base,
+                ));
+                walk(&a.left, path, &defaults, code, base, out)?;
+            }
+            BindingPattern::ObjectPattern(o) => {
+                let mut keys = Vec::new();
+                for prop in &o.properties {
+                    let key = match prop.key.static_name() {
+                        Some(key) if !prop.computed => key.to_string(),
+                        _ => return Err("a computed key in a v-for pattern is not supported".into()),
+                    };
+                    let step = if is_identifier(&key) {
+                        format!("{path}.{key}")
+                    } else {
+                        format!("{path}[{}]", json(&key))
+                    };
+                    keys.push(key);
+                    walk(&prop.value, &step, defaults, code, base, out)?;
+                }
+                if let Some(rest) = &o.rest {
+                    let BindingPattern::BindingIdentifier(id) = &rest.argument else {
+                        return Err("a v-for rest element is a name".into());
+                    };
+                    out.push(Bound {
+                        name: id.name.to_string(),
+                        path: path.to_owned(),
+                        defaults: defaults.to_vec(),
+                        rest: Some(Rest::Keys(keys)),
+                    });
+                }
+            }
+            BindingPattern::ArrayPattern(a) => {
+                for (i, element) in a.elements.iter().enumerate() {
+                    if let Some(element) = element {
+                        walk(element, &format!("{path}[{i}]"), defaults, code, base, out)?;
+                    }
+                }
+                if let Some(rest) = &a.rest {
+                    let BindingPattern::BindingIdentifier(id) = &rest.argument else {
+                        return Err("a v-for rest element is a name".into());
+                    };
+                    out.push(Bound {
+                        name: id.name.to_string(),
+                        path: path.to_owned(),
+                        defaults: defaults.to_vec(),
+                        rest: Some(Rest::From(a.elements.len())),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(&param.pattern, "", &[], &code, base, &mut out)?;
+    Ok(out)
 }
 
 /// The names a slot's parameters declare (`row`, `{ item, index }`).

@@ -34,3 +34,11 @@ test("inject reads the nearest provider, slotted children included", async () =>
   await app.press("Add tab");
   await app.waitFor("Two in Tabs");
 });
+
+test("v-for patterns read each part of the item, and follow it", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Row 1: Ada is admin, first tag math");
+  await app.waitFor("Row 2: Linus is member, first tag none");
+  await app.press("Rename");
+  await app.waitFor("Row 1: Grace is admin, first tag math");
+});

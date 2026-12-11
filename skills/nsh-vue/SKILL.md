@@ -16,7 +16,7 @@ nsh-vue compiles each `.vue` file to a `.tsx` file beside it (`Counter.vue` → 
 - Text and `{{ }}` go inside `<Text>`. A string directly in `<View>` is a build error.
 - Never destructure `defineProps`: `const { title } = defineProps()` is an error. Write `const props = defineProps(...)` and read `props.title` where it is used. NSH components run once.
 - Refs are unwrapped in the template: `{{ count }}`, `@press="count++"`. Use `.value` only in the script.
-- `v-for` gives plain values in the template: `item.title`.
+- `v-for` gives plain values in the template: `item.title`. Its item can be destructured (`({ id, name }, i) in users`); the names follow the item.
 - Use a `Button` (from `nsh/base`) for a button. A `View` takes `@press` too. `@click` on NSH's elements is an error that says to write `@press`.
 - Browser tags are errors that name the NSH element instead: `<div>` → `<View>`, `<p>` → `<Text>`, `<select>` → `<Select :items>`. Events carry NSH payloads (`e.value`, not `e.target.value`).
 - A `Checkbox` or `Radio` with a `value` and a `v-model` binds as in Vue (an array that holds the value; the picked value).
@@ -24,7 +24,7 @@ nsh-vue compiles each `.vue` file to a `.tsx` file beside it (`Counter.vue` → 
 - Colors are theme tokens (`bg-primary`, `text-foreground`, `rounded-(--radius)`), never hex.
 - `<style>` blocks are rejected. Use Tailwind `class` or `:style` objects.
 - Supported as in Vue: `<slot>` with `v-if`/`v-else`/`v-for` and `v-bind="obj"`; `$slots.name` (and `useSlots()`) to ask whether the parent passed a slot, which does not make its content; `provide`/`inject` (with `InjectionKey`), on an NSH context, reaching slot content too; `nextTick`; `v-show` on NSH elements (adds the `hidden` class).
-- Not supported (all errors): `defineExpose`, `$attrs`/`$refs`/`$el`, `onUpdated` and any other name `"vue"` has that nsh-vue does not, Options API, `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`, `v-show` on a `.vue` component or `<template>`, `v-html`, `v-once`, `v-memo`, event modifiers (`.stop`, `.prevent`), destructuring in `v-for`.
+- Not supported (all errors): `defineExpose`, `$attrs`/`$refs`/`$el`, `onUpdated` and any other name `"vue"` has that nsh-vue does not, Options API, `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`, `v-show` on a `.vue` component or `<template>`, `v-html`, `v-once`, `v-memo`, event modifiers (`.stop`, `.prevent`).
 - Handlers take one event object. `@change="text = $event.value"`.
 - Verify with `nsh-vue check`, then `nsh-vue build` (read its warnings), then `nsh-vue test`. Run `nsh-vue run` and look at the screen. `nsh-vue check` compiles (reporting unsupported syntax, unknown tags and writes to props as `file.vue:line:column`), then type-checks with `nsh check` and shows its errors at their `.vue` lines (`Card.vue(13,28): error TS…`). Give `defineProps` a type argument so parents are checked; a component without `lang="ts"` is not type-checked.
 

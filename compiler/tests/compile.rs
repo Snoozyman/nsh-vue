@@ -150,8 +150,12 @@ fn unsupported_input_is_refused() {
             "follows no v-if",
         ),
         (
-            "<script setup>import { Text } from 'nsh'</script><template><Text v-for=\"{ a } in xs\" /></template>",
-            "a v-for item is a name",
+            "<script setup>import { Text } from 'nsh'</script><template><Text v-for=\"{ [k]: a } in xs\" /></template>",
+            "a computed key in a v-for pattern is not supported",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View v-for=\"{ id } in xs\" @press=\"id = 1\" /></template>",
+            "`id` is part of a v-for item",
         ),
         (
             "<script setup>import { View } from 'nsh'</script><template><View @press=\"title = 1\" /></template>",
@@ -506,4 +510,23 @@ fn provide_inject_and_next_tick_are_imported() {
         code.contains("import { provide, inject, nextTick, useSlots, type InjectionKey } from \"nsh-vue\";"),
         "{code}"
     );
+}
+
+#[test]
+fn v_for_patterns_read_the_item_where_they_are_used() {
+    let code = compile(
+        "Users.vue",
+        "<script setup lang=\"ts\">\nimport { Text } from 'nsh'\nconst fallback = 'none'\n</script>\n<template>\n  <Text v-for=\"({ id, user: { name, tags = [fallback] }, ...rest }, i) in users\" :key=\"id\">{{ i }} {{ name }} {{ tags }} {{ rest }}</Text>\n  <Text v-for=\"[first, , third, ...others] of rows\">{{ first }}{{ third }}{{ others }}</Text>\n</template>",
+    );
+    assert!(
+        code.contains("<Each of={__list(__props.users)} key={(__item1) => __item1.id}>{(__item1, i) => ("),
+        "{code}"
+    );
+    assert!(code.contains("{__str(__item1().user.name)}"), "{code}");
+    assert!(
+        code.contains("{__str(__fallback(__item1().user.tags, () => ([fallback])))}"),
+        "{code}"
+    );
+    assert!(code.contains("{__str(__omit(__item1(), [\"id\", \"user\"]))}"), "{code}");
+    assert!(code.contains("{__str(__item2()[0])}{__str(__item2()[2])}{__str(__item2().slice(3))}"), "{code}");
 }
