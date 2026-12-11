@@ -784,15 +784,19 @@ impl Gen {
                 self.out.push("</>");
                 return;
             }
-            "component" | "transition" | "transition-group" | "keep-alive" | "keepalive"
-            | "teleport" | "suspense" => {
+            "component" if !self.bindings.contains_key(&pascal(&e.tag)) => {
+                return self.dynamic(e, in_for, indent);
+            }
+            "transition" | "transition-group" | "keep-alive" | "keepalive" | "teleport"
+            | "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
             _ => {}
         }
-        let tag = pascal(&e.tag);
+        // The runtime's own tags (`__Dynamic`) keep their name.
+        let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1090,6 +1094,33 @@ impl Gen {
             self.children(&units, indent);
         }
         self.out.push(&format!("</{tag}>"));
+    }
+
+    /// `<component :is="current">`: the runtime's `__Dynamic`, which makes the
+    /// component `current` names, again when it changes. `is="Row"` names a
+    /// component in scope, and is that component's tag.
+    fn dynamic(&mut self, e: &Element, in_for: bool, indent: &str) {
+        let is = e.attrs.iter().find(|a| {
+            a.name == "is" || matches!(a.split(), Some(("bind", Some("is"), _)))
+        });
+        let Some(is) = is else {
+            return self.error(
+                e.offset,
+                "<component> needs `:is`, the component to show: `<component :is=\"current\" />`",
+            );
+        };
+        let mut element = e.clone();
+        if is.name == "is" {
+            let Some(name) = is.value.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+                return self.error(is.name_offset, "`is` names a component");
+            };
+            element.tag = name.to_owned();
+            element.attrs.retain(|a| a.name != "is");
+        } else {
+            self.helpers.insert("__Dynamic");
+            element.tag = "__Dynamic".to_owned();
+        }
+        self.element_body(&element, in_for, indent);
     }
 
     /// A slot's content as a prop's value: a function of the slot's

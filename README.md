@@ -215,6 +215,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
   A `Checkbox` with a `value` binds as in Vue: `<Checkbox value="Jack" v-model="names">` is checked while the array `names` holds `"Jack"`, and checking it adds it. A `Radio` with a `value` is checked while the model is that value, and picks it.
 
   `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
+- `<component :is="current" :title="t" />` shows the component `current` holds (a `shallowRef` of an imported component), with the other props and listeners. It is made again when `current` changes, and only then; `null` shows nothing. `is="Row"` (no colon) is the component `Row` in scope.
 - `v-text="expr"` sets the element's text child.
 - `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
 - `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
@@ -249,7 +250,7 @@ Exported by `nsh-vue`:
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$attrs`, `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
-- `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, `<component :is>`
+- `<Transition>`, `<KeepAlive>`, `<Teleport>`, `<Suspense>`, and a string in `<component :is>` (a runtime error; bind the component)
 - `v-html` (an error), and `v-show` on a `.vue` component or a `<template>`
 - `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
 

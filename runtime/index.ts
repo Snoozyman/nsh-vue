@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, effect, type Signal, signal, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, effect, type Signal, signal, split, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -518,6 +518,23 @@ export function __fire(
 function keyMatches(key: unknown, wanted: string): boolean {
   if (typeof key !== "string") return false;
   return key === wanted || (wanted.length === 1 && key.toLowerCase() === wanted.toLowerCase());
+}
+
+/**
+ * `<component :is="current">`: the component `is` names, made with the other
+ * props, and made again only when `is` changes (to another component, or to
+ * nothing: `null`, `undefined`, `false`). Its props stay live.
+ */
+export function __Dynamic(props: { is: Component<any> | null | undefined | false; [prop: string]: any }): ReturnType<Component> {
+  const [, rest] = split(props, ["is"]);
+  return () => {
+    const is = props.is;
+    if (!is) return null;
+    if (typeof is !== "function") {
+      throw new Error(`nsh-vue: <component :is> takes a component, not ${JSON.stringify(is)}: import it and bind it, :is="Row"`);
+    }
+    return untracked(() => is(rest));
+  };
 }
 
 /** A value under `v-once`: read once, untracked, so its binding never runs again. */

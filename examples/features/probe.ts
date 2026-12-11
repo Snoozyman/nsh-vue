@@ -2,3 +2,6 @@ import { ref } from "nsh-vue";
 
 /** How many times a Probe component was set up. */
 export const made = ref(0);
+
+/** How many times a pane of `<component :is>` was set up. */
+export const panes = ref(0);

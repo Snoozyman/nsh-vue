@@ -72,3 +72,18 @@ test("v-once reads once; v-memo again only when its dependencies change", async 
   await app.waitFor("Row 2 picked at 1");
   await app.waitFor("Row 3 at 0");
 });
+
+test("<component :is> is made again when `is` changes, not when a prop does", async () => {
+  const app = await open("./App.tsx");
+  await app.waitFor("Pane A: hello");
+  await app.waitFor("Pane B: static");
+  await app.waitFor("Panes made: 2");
+  await app.press("Relabel");
+  await app.waitFor("Pane A: world");
+  await app.waitFor("Panes made: 2");
+  await app.press("Switch");
+  await app.waitFor("Pane B: world");
+  await app.waitFor("Panes made: 3");
+  await app.press("Clear");
+  await app.waitUntil(() => !app.shows("Pane B: world") && app.shows("Pane B: static"));
+});

@@ -551,6 +551,17 @@ fn event_modifiers_wrap_the_listener() {
 }
 
 #[test]
+fn component_is_names_the_component_to_make() {
+    let code = compile(
+        "Switcher.vue",
+        "<script setup>\nimport Row from './Row.vue'\nimport { ref } from 'nsh-vue'\nconst current = ref(Row)\n</script>\n<template>\n  <component :is=\"current\" title=\"a\" @close=\"current = null\" />\n  <component is=\"Row\" :title=\"1\" />\n</template>",
+    );
+    assert!(code.contains("<__Dynamic is={current.value} title={\"a\"} onClose={() => { current.value = null\n}} />"), "{code}");
+    assert!(code.contains("<Row title={1} />"), "{code}");
+    assert!(code.contains("import { __Dynamic, __component } from \"nsh-vue\";"), "{code}");
+}
+
+#[test]
 fn v_once_and_v_memo_read_values_untracked() {
     let code = compile(
         "Frozen.vue",
