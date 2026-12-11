@@ -34,6 +34,27 @@ nsh-vue compiles the `.vue` files under the app's directory: the nearest one wit
 - Either commit the compiled files, or list them in `.gitignore` and run `nsh` through `nsh-vue` in CI and packaging scripts (`nsh-vue test`, `nsh-vue package`), as `examples/todos` does.
 - `nsh-vue compile Counter.vue` prints one file's TSX.
 
+### The app as `App.vue`
+
+The app itself can be a `.vue` file too. `App.vue` beside `nsh.json` compiles to `App.tsx`, NSH's entry, which mounts it:
+
+```vue
+<script setup lang="ts">
+import { Window } from "nsh/desktop";
+import Todos from "./Todos.vue";
+</script>
+
+<template>
+  <Window id="main"><Todos /></Window>
+</template>
+```
+
+- The compiled `App.tsx` ends with `mount(App)`, as `nsh init`'s does. Tests open it as before (`open("./App.tsx")`).
+- It goes beside `App.vue` even with an `outDir`, since NSH starts there, and its imports of `.vue` files point into the `outDir`. List `/App.tsx` in `.gitignore` if the compiled files are not committed.
+- It is the app, not a component. It takes no fallthrough attributes, and it is left out of `#components` and `.nsh-vue/mount.tsx`, since importing it would mount the app again.
+- `App.vue` is the entry only when nothing else is: with a hand-written `App.tsx` (nsh-vue never replaces one), or with an `"entry"` in `nsh.json`, it is an ordinary component. Beside a hand-written `App.tsx`, rename one of them.
+- `examples/todos` and `examples/features` start from `App.vue`; `examples/vue-docs` keeps a hand-written `App.tsx`.
+
 Try the example:
 
 ```sh

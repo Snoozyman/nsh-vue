@@ -264,11 +264,14 @@ fn missing_hint(name: &str) -> &'static str {
 /// `back`: where the compiled file is not beside the `.vue` file (an
 /// `outDir`), the way from it to the `.vue` file's directory (`../../`),
 /// which relative imports of other files then go through.
+/// `vue_dir`: the way from the compiled file to the compiled `.vue` files,
+/// when they are not beside it (the app's entry, with an `outDir`).
 pub(crate) fn read(
     source: &str,
     block: &Block,
     setup: bool,
     back: Option<&str>,
+    vue_dir: Option<&str>,
 ) -> Result<Script, Vec<Diagnostic>> {
     let base = block.start;
     let content = block.content(source);
@@ -289,6 +292,7 @@ pub(crate) fn read(
         base,
         setup,
         back,
+        vue_dir,
         script: Script::default(),
         ref_functions: BTreeSet::new(),
         reactive_functions: BTreeSet::new(),
@@ -310,6 +314,8 @@ struct Reader<'s> {
     base: usize,
     setup: bool,
     back: Option<&'s str>,
+    /// Where the compiled `.vue` files are, when not beside this one.
+    vue_dir: Option<&'s str>,
     script: Script,
     /// The local names of `nsh-vue`'s functions that make refs.
     ref_functions: BTreeSet<String>,
@@ -368,7 +374,11 @@ impl Reader<'_> {
                     // `./Row.vue` is compiled to `./Row.tsx`, which NSH
                     // resolves without the extension. (In an `outDir`, it is
                     // there too: the directory mirrors the app's.)
-                    self.edits.push((import.source.span, Some(format!("{stem:?}"))));
+                    let path = match self.vue_dir {
+                        Some(dir) => relocate(dir, stem),
+                        None => stem.to_owned(),
+                    };
+                    self.edits.push((import.source.span, Some(format!("{path:?}"))));
                 } else {
                     self.relocate(&import.source);
                 }
@@ -919,7 +929,7 @@ mod tests {
     fn read_setup(code: &str) -> Result<Script, Vec<Diagnostic>> {
         let source = format!("<script setup lang=\"ts\">{code}</script>");
         let sfc = crate::sfc::parse(&source).unwrap();
-        read(&source, sfc.script_setup.as_ref().unwrap(), true, None)
+        read(&source, sfc.script_setup.as_ref().unwrap(), true, None, None)
     }
 
     fn body(script: &Script) -> String {

@@ -141,7 +141,7 @@ pub fn compile_with(
     filename: &str,
     components: Option<&Components>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
-    compile_to(source, filename, components, None)
+    compile_to(source, filename, components, None, None)
 }
 
 /// [`compile_with`], for a compiled file that is not beside its `.vue` file
@@ -149,15 +149,20 @@ pub fn compile_with(
 /// the `.vue` file's directory (`../../`), which its relative imports of
 /// other files (`./store`) then go through. Its imports of `.vue` files
 /// stay as they are, since the `outDir` mirrors the app's directories.
+/// `entry`: for the app itself (`App.vue`, compiled to NSH's entry), the way
+/// from it to the compiled `.vue` files (`./.nsh-vue/out/`, or `""` beside
+/// them), which its imports of `.vue` files go through; it takes no
+/// fallthrough attributes, since nothing passes it any.
 pub fn compile_to(
     source: &str,
     filename: &str,
     components: Option<&Components>,
     back: Option<&str>,
+    entry: Option<&str>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
     let sfc = sfc::parse(source)?;
     let name = component_name(filename);
-    codegen::generate(source, filename, &name, &sfc, components, back)
+    codegen::generate(source, filename, &name, &sfc, components, back, entry)
 }
 
 /// The errors of `diagnostics` as `file:line:column: message` lines, the

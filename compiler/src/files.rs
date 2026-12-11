@@ -40,8 +40,10 @@ pub fn compile_file(
     let source =
         std::fs::read_to_string(vue).map_err(|e| format!("{shown}: cannot read it: {e}\n"))?;
     let back = layout.back(vue);
-    let compiled = crate::compile_to(&source, shown, components, back.as_deref())
+    let entry = layout.entry_dir(vue);
+    let mut compiled = crate::compile_to(&source, shown, components, back.as_deref(), entry.as_deref())
         .map_err(|errors| crate::render(&source, shown, &errors))?;
+    compiled.code.push_str(layout.tail(vue));
     let out = layout.output_of(vue);
     if let Some(dir) = out.parent() {
         std::fs::create_dir_all(dir)
@@ -62,6 +64,12 @@ pub fn compile_file(
     Ok(Outcome::Written(out))
 }
 
+/// Whether `tsx` is where a `.vue` file that is there compiles to.
+fn compiled_from(layout: &Layout, tsx: &Path) -> bool {
+    let vue = layout.source_of(tsx);
+    vue.exists() && layout.output_of(&vue) == tsx
+}
+
 /// The `.vue` files of the app `layout` is of, and the `.tsx` files nsh-vue
 /// wrote that it no longer writes: beside a `.vue` file that is gone (or
 /// beside any, with an `outDir`), and in the `outDir`, of a `.vue` file
@@ -70,7 +78,6 @@ pub fn compile_file(
 pub fn scan(layout: &Layout) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
     let mut vue = Vec::new();
     let mut orphans = Vec::new();
-    let elsewhere = layout.out_dir().is_some();
     let mut stack = vec![layout.root().to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -97,9 +104,7 @@ pub fn scan(layout: &Layout) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
                     .and_then(|m| m.modified())
                     .unwrap_or(SystemTime::UNIX_EPOCH);
                 vue.push((path, modified));
-            } else if name.ends_with(".tsx")
-                && (elsewhere || !path.with_extension("vue").exists())
-                && is_generated(&path)
+            } else if name.ends_with(".tsx") && !compiled_from(layout, &path) && is_generated(&path)
             {
                 orphans.push(path);
             }
@@ -116,7 +121,7 @@ pub fn scan(layout: &Layout) -> (Vec<(PathBuf, SystemTime)>, Vec<PathBuf>) {
                 if entry.file_type().is_ok_and(|k| k.is_dir()) {
                     stack.push(path);
                 } else if path.extension().is_some_and(|e| e == "tsx")
-                    && !layout.source_of(&path).exists()
+                    && !compiled_from(layout, &path)
                     && is_generated(&path)
                 {
                     orphans.push(path);

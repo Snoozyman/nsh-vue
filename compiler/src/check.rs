@@ -55,7 +55,7 @@ impl Errors {
         let entry = self
             .compiled
             .entry(path.clone())
-            .or_insert_with(|| compile(&path, &source, back.as_deref()));
+            .or_insert_with(|| compile(&path, &source, back.as_deref(), &self.layout));
         let (source, compiled) = entry.as_ref()?;
         let (row, column) =
             compiled.original(source, row.checked_sub(1)?, column.checked_sub(1)?)?;
@@ -72,14 +72,16 @@ impl Errors {
 /// The `.vue` file `vue` of the generated `tsx` and its compiled code, when
 /// that code is still what `tsx` holds (nsh-vue wrote it from this `.vue`
 /// file, `back` the way from `tsx` to it).
-fn compile(tsx: &Path, vue: &Path, back: Option<&str>) -> Option<(String, crate::Compiled)> {
+fn compile(tsx: &Path, vue: &Path, back: Option<&str>, layout: &Layout) -> Option<(String, crate::Compiled)> {
     let written = std::fs::read_to_string(tsx).ok()?;
     if !written.starts_with(crate::HEADER) {
         return None;
     }
     let source = std::fs::read_to_string(vue).ok()?;
     let shown = vue.file_name()?.to_string_lossy().into_owned();
-    let compiled = crate::compile_to(&source, &shown, None, back).ok()?;
+    let entry = layout.entry_dir(vue);
+    let mut compiled = crate::compile_to(&source, &shown, None, back, entry.as_deref()).ok()?;
+    compiled.code.push_str(layout.tail(vue));
     (compiled.code == written).then_some((source, compiled))
 }
 

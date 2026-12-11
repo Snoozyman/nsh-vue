@@ -222,13 +222,15 @@ pub(crate) fn generate(
     sfc: &Sfc,
     components: Option<&Components>,
     back: Option<&str>,
+    entry: Option<&str>,
 ) -> Result<Compiled, Vec<Diagnostic>> {
+    let vue_dir = entry.filter(|dir| !dir.is_empty());
     let module = match &sfc.script {
-        Some(block) => Some(script::read(source, block, false, back)?),
+        Some(block) => Some(script::read(source, block, false, back, vue_dir)?),
         None => None,
     };
     let setup = match &sfc.script_setup {
-        Some(block) => script::read(source, block, true, back)?,
+        Some(block) => script::read(source, block, true, back, vue_dir)?,
         None => Script::default(),
     };
     let mut bindings = HashMap::new();
@@ -275,8 +277,8 @@ pub(crate) fn generate(
     let units = g.units(&nodes);
     // The element the parent's attributes fall through to, as in Vue: the
     // template's one root element (each of a `v-if` chain's), unless
-    // `defineOptions({ inheritAttrs: false })`.
-    let roots = if setup.inherit_attrs != Some(false) {
+    // `defineOptions({ inheritAttrs: false })`, or the app itself, which nothing passes any.
+    let roots = if setup.inherit_attrs != Some(false) && entry.is_none() {
         root_elements(&units)
     } else {
         Vec::new()

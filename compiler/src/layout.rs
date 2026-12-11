@@ -15,6 +15,10 @@
 //! points `#components` at the index for NSH's bundler, and
 //! `.nsh-vue/components.d.ts` declares it for TypeScript (`nsh check`,
 //! editors), which do not read `nsh.json`.
+//!
+//! `App.vue` beside `nsh.json` is the app itself when nothing else is its
+//! entry (no hand-written `App.tsx`, no `nsh.json` `"entry"`): it compiles to
+//! `App.tsx`, NSH's entry, beside it in either layout, which mounts it.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -94,8 +98,51 @@ impl Layout {
         self.out_dir.as_deref()
     }
 
+    /// Whether `vue` is the app itself: `App.vue` beside `nsh.json`, when the
+    /// app has no other entry (an `App.tsx` nsh-vue did not write, or an
+    /// `nsh.json` `"entry"`). It compiles to NSH's entry, `App.tsx`, which
+    /// mounts it.
+    pub fn is_entry(&self, vue: &Path) -> bool {
+        if vue != self.root.join("App.vue") {
+            return false;
+        }
+        let app = self.root.join("App.tsx");
+        let hand_written = std::fs::read_to_string(&app).is_ok_and(|s| !s.starts_with(crate::HEADER));
+        let named = std::fs::read_to_string(self.root.join("nsh.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .is_some_and(|v| v.get("entry").is_some());
+        !hand_written && !named
+    }
+
+    /// For the app itself, the way from its compiled file to the compiled
+    /// `.vue` files (`./.nsh-vue/out/`, `""` beside them); `None` for a
+    /// component ([`crate::compile_to`]'s `entry`).
+    pub fn entry_dir(&self, vue: &Path) -> Option<String> {
+        if !self.is_entry(vue) {
+            return None;
+        }
+        Some(match &self.out_dir {
+            Some(out) => format!("./{}/", normal(out).join("/")),
+            None => String::new(),
+        })
+    }
+
+    /// What the compiled code of `vue` ends with: for the app itself, the
+    /// mount that shows it ([`Layout::is_entry`]).
+    pub fn tail(&self, vue: &Path) -> &'static str {
+        if self.is_entry(vue) {
+            "\n// The app's entry: NSH starts the app here, showing App.vue.\nimport { mount as __mount } from \"nsh\";\n__mount(App);\n"
+        } else {
+            ""
+        }
+    }
+
     /// The `.tsx` file the `.vue` file at `vue` (a path in the app) compiles to.
     pub fn output_of(&self, vue: &Path) -> PathBuf {
+        if self.is_entry(vue) {
+            return self.root.join("App.tsx");
+        }
         match &self.out_dir {
             None => vue.with_extension("tsx"),
             Some(out) => self
@@ -108,6 +155,9 @@ impl Layout {
 
     /// The `.vue` file a compiled `.tsx` file at `tsx` would come from.
     pub fn source_of(&self, tsx: &Path) -> PathBuf {
+        if tsx == self.root.join("App.tsx") {
+            return self.root.join("App.vue");
+        }
         match &self.out_dir {
             Some(out) => match tsx
                 .strip_prefix(&self.root)
@@ -132,6 +182,9 @@ impl Layout {
     /// (`../../`, `../../../screens/`), when it is not beside it.
     pub fn back(&self, vue: &Path) -> Option<String> {
         let out = self.out_dir.as_ref()?;
+        if self.is_entry(vue) {
+            return None;
+        }
         let dir = vue
             .strip_prefix(&self.root)
             .ok()?
@@ -191,6 +244,8 @@ impl Layout {
     fn entries(&self, vue: &[PathBuf]) -> BTreeMap<String, String> {
         let rel: Vec<PathBuf> = vue
             .iter()
+            // The app itself is no component to import: importing it mounts it.
+            .filter(|v| !self.is_entry(v))
             .filter_map(|v| v.strip_prefix(&self.root).ok().map(Path::to_path_buf))
             .collect();
         let short = |r: &Path| crate::component_name(&r.to_string_lossy());
@@ -284,8 +339,18 @@ mod tests {
         assert!(out.in_out_dir(&tsx));
         assert!(!out.in_out_dir(Path::new("./screens/Home.tsx")));
         assert_eq!(out.back(vue).as_deref(), Some("../../../screens/"));
-        assert_eq!(out.back(Path::new("./App.vue")).as_deref(), Some("../../"));
-        assert_eq!(layout("gen").back(Path::new("./App.vue")).as_deref(), Some("../"));
+        assert_eq!(out.back(Path::new("./Main.vue")).as_deref(), Some("../../"));
+        assert_eq!(layout("gen").back(Path::new("./Main.vue")).as_deref(), Some("../"));
+        // `App.vue` beside `nsh.json`, with no other entry here: it is the app, compiled
+        // to NSH's entry beside it, mounted.
+        let app = Path::new("./App.vue");
+        assert!(out.is_entry(app));
+        assert_eq!(out.output_of(app), Path::new("./App.tsx"));
+        assert_eq!(out.source_of(Path::new("./App.tsx")), app);
+        assert_eq!(out.back(app), None);
+        assert!(out.tail(app).ends_with("__mount(App);\n"));
+        assert!(!out.is_entry(Path::new("./screens/App.vue")));
+        assert_eq!(out.tail(vue), "");
     }
 
     #[test]
