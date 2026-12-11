@@ -199,3 +199,13 @@ test("defineStore: an option store's state, getters, actions, $patch and $reset"
   await app.press("Reset counter");
   await app.waitFor("Counter: 0, 0 by nobody");
 });
+
+test("onErrorCaptured: an error no hook stops passes each hook once, then goes on to the app", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Seen on the way: 0");
+  await app.press("Break past the hooks");
+  await app.waitFor("The app caught it");
+  await app.waitFor("Seen on the way: 1");
+  await app.wait(100);
+  if (!app.texts().includes("Seen on the way: 1")) throw new Error("a hook ran twice");
+});

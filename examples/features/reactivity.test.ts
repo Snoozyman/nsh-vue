@@ -35,3 +35,12 @@ test("markRaw keeps an object from being made reactive", () => {
   expect(isReactive(state.big)).toBe(false);
   expect(state.big).toBe(big);
 });
+
+test("readonly refuses an array's mutators, and leaves other objects as they are", () => {
+  const state = reactive({ items: [1], at: new Date(0), names: new Map([["a", 1]]) });
+  const view = readonly(state);
+  (view.items as any).push(2);
+  expect(state.items.length).toBe(1);
+  expect(view.at.getTime()).toBe(0);
+  expect(view.names.get("a")).toBe(1);
+});

@@ -266,11 +266,12 @@ export function readonly<T extends object>(object: T): DeepReadonly<T> {
     readonlies.set(
       object,
       (proxy = new Proxy(object, {
-        get(target, key) {
+        get(target, key, receiver) {
           if (key === READONLY) return true;
           if (key === RAW) return toRaw(target);
-          const value = Reflect.get(target, key);
-          return typeof value === "object" && value !== null && !raws.has(toRaw(value)) ? readonly(value) : value;
+          // Through this view, so an array's `push` writes here, and is refused.
+          const value = Reflect.get(target, key, receiver);
+          return wraps(toRaw(value)) ? readonly(value as object) : value;
         },
         set: (_, key) => refuse(key),
         deleteProperty: (_, key) => refuse(key),
@@ -452,7 +453,8 @@ export function defineStore<
   },
 ): StoreDefinition<Id, Unwrapped<S> & GetterValues<G> & A & StoreApi<Id, S>>;
 export function defineStore(id: string, source: any): StoreDefinition<string, any> {
-  if (storeIds.has(id)) throw new Error(`defineStore: two stores are named "${id}"`);
+  // A module run again (a reload in development) defines its stores again: the last one is used.
+  if (storeIds.has(id)) console.warn(`defineStore: "${id}" is defined again; the store made now is used from here on`);
   storeIds.add(id);
   const store: any = untracked(() => (typeof source === "function" ? setupStore(id, source) : optionStore(id, source)));
   return Object.assign(() => store, { $id: id });
