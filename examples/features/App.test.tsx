@@ -162,3 +162,20 @@ test("<Transition> hides a v-show child once it has left", async () => {
   await app.clock!.runFor(2000);
   if (!app.layout("id:peek") || app.layout("id:peek")!.hidden) throw new Error("the peek did not come back");
 });
+
+test("onErrorCaptured catches what a component below throws, as Vue's boundary component does", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Not broken");
+  // In a binding of its template: the logger's hook sees it and lets it on, the catcher's stops it.
+  await app.press("Break in render");
+  await app.waitFor("Caught: broken in render");
+  await app.waitFor("Seen on the way: 1");
+  // Mended, the slot shows again.
+  await app.press("Break in render");
+  await app.press("Try again");
+  await app.waitFor("Not broken");
+  // In its setup.
+  await app.press("Break in setup");
+  await app.waitFor("Caught: broken in setup");
+  await app.waitFor("Seen on the way: 1");
+});

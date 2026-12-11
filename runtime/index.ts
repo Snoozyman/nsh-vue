@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, type Motion, type MotionName, type MotionSpec, Overlay, type Signal, signal, split, untracked } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, type Motion, type MotionName, type MotionSpec, Overlay, type Signal, signal, split, untracked } from "nsh";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -812,6 +812,65 @@ export function __setup<T>(fn: () => T): T {
  * runtime older than the compiler fails the build on this import.)
  */
 export function __component<T>(props: Record<string, any>, setup: () => () => T): T {
+  // Below an `onErrorCaptured`, what this component throws (its setup, its
+  // template's bindings, its effects and listeners) goes to the hooks of the
+  // components above it, as in Vue: NSH's `ErrorBoundary` around it.
+  const catcher = untracked(() => Provided()?.[CATCHER]) as Catcher | undefined;
+  if (!catcher) return made(props, setup);
+  return ErrorBoundary({
+    fallback: (error) => captured(catcher, error),
+    get children() {
+      return made(props, setup) as never;
+    },
+  }) as T;
+}
+
+/** The `onErrorCaptured` hooks of a component, and of those above it. */
+interface Catcher {
+  hooks: ((error: unknown, instance: null, info: string) => boolean | void)[];
+  up: Catcher | undefined;
+}
+
+const CATCHER = Symbol("onErrorCaptured");
+
+/** What a boundary passed up last, which the boundaries above pass up again untouched. */
+let passing: { error: unknown } | null = null;
+
+/**
+ * What failed is gone: the hooks run, nearest first, until one returns
+ * `false`; then nothing shows in its place. Else the error goes up, past
+ * the boundaries above (their hooks ran), to the app.
+ */
+function captured(catcher: Catcher, error: unknown): null {
+  if (passing && passing.error === error) throw error;
+  for (let c: Catcher | undefined = catcher; c; c = c.up) {
+    for (const hook of c.hooks) if (untracked(() => hook(error, null, "")) === false) return null;
+  }
+  const mark = (passing = { error });
+  queueMicrotask(() => {
+    if (passing === mark) passing = null;
+  });
+  throw error;
+}
+
+/**
+ * Runs `hook` with what a component below this one throws: its setup, its
+ * template's bindings, its effects and listeners. Returning `false` stops it
+ * there (show what failed differently, with a ref the hook sets); else it
+ * goes on to the hooks above, then to the app. `instance` is `null` and
+ * `info` empty: nsh-vue has no component instances.
+ */
+export function onErrorCaptured(hook: (error: unknown, instance: null, info: string) => boolean | void): void {
+  if (!frame) throw new Error("onErrorCaptured() is called in <script setup>");
+  frame.own ??= Object.create(frame.parent) as Provides;
+  const own = frame.own;
+  if (!Object.prototype.hasOwnProperty.call(own, CATCHER)) {
+    own[CATCHER] = { hooks: [], up: frame.parent?.[CATCHER] as Catcher | undefined } satisfies Catcher;
+  }
+  (own[CATCHER] as Catcher).hooks.push(hook);
+}
+
+function made<T>(props: Record<string, any>, setup: () => () => T): T {
   return untracked(() => {
     const outer = frame;
     const current: Frame = { props, parent: Provided(), own: null };

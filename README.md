@@ -158,6 +158,7 @@ Text always sits inside `<Text>`. Colors are theme tokens, not hex.
 | `provide`, `inject` | `context` |
 | `emit("change", x)` | the `onChange` prop of the component |
 | `onUnmounted` | `cleanup` |
+| `onErrorCaptured` | `ErrorBoundary` around each component below |
 | `defineProps` | props, read live as `props.title` |
 | `{{ text }}` | text inside `<Text>` |
 
@@ -238,6 +239,7 @@ Exported by `nsh-vue`:
 - `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
 - `watchEffect` (returns a stop function)
 - `onMounted`, `onUnmounted`, `onBeforeUnmount`
+- `onErrorCaptured((err) => ...)`: what a component below throws (its setup, a binding of its template, an effect, a listener) goes to the hooks above it, nearest first; one that returns `false` stops it, and what failed is gone, so Vue's usual boundary component works (`<slot v-if="!error" />` with a `v-else` message). An error no hook stops goes on to the app. As in Vue, a component's own errors go to the components above it, not to its own hook, and the hook's `instance` is `null`. Each component below a hook runs in an NSH `ErrorBoundary`; the others pay nothing.
 - `nextTick` (a promise, or `nextTick(fn)`): NSH applies each write to the views at once, so after `open.value = true; await nextTick()` the `v-if` branch is made and its refs are set
 - `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`
 - Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`, `InjectionKey`, `Slots`

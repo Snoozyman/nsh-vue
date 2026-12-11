@@ -1,0 +1,26 @@
+<script setup lang="ts">
+import { Text, View } from "nsh";
+import { Button } from "nsh/base";
+import { ref } from "vue";
+import Broken from "./Broken.vue";
+import ErrorCatcher from "./ErrorCatcher.vue";
+import ErrorLogger from "./ErrorLogger.vue";
+import { seen } from "./probe";
+
+const breakAt = ref("");
+const madeBroken = ref(false);
+</script>
+
+<template>
+  <View class="gap-1">
+    <ErrorCatcher>
+      <ErrorLogger><Broken :when="breakAt" /></ErrorLogger>
+    </ErrorCatcher>
+    <Button @press="breakAt = breakAt ? '' : 'render'"><Text>Break in render</Text></Button>
+    <ErrorCatcher>
+      <Broken v-if="madeBroken" when="setup" />
+    </ErrorCatcher>
+    <Button @press="madeBroken = true"><Text>Break in setup</Text></Button>
+    <Text>Seen on the way: {{ seen }}</Text>
+  </View>
+</template>

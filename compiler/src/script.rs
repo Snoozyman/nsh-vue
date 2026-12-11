@@ -218,6 +218,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "isRef",
     "nextTick",
     "onBeforeUnmount",
+    "onErrorCaptured",
     "onMounted",
     "onUnmounted",
     "provide",
