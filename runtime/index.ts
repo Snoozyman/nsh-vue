@@ -464,6 +464,62 @@ export function __model<T>(props: Record<string, any>, name: string, options: { 
   } as Ref<T>;
 }
 
+/** What an event's modifiers ask of its handler (`@key-down.ctrl.enter.once`). */
+export interface __ListenerModifiers {
+  /** `.once`: the handler runs the first time only. */
+  once?: boolean;
+  /** `.stop`: stop the event at this view (touch events; NSH's presses stop at the view pressed anyway). */
+  stop?: boolean;
+  /** Key modifiers: the handler runs for these keys only (`KeyEvent.key`, `Delete` and `Backspace` for `.delete`). */
+  keys?: string[];
+  /** System modifiers that must be held: `control`, `alt`, `shift`, `platform`. */
+  mods?: ("control" | "alt" | "shift" | "platform")[];
+  /** `.exact`: no other system modifier may be held. */
+  exact?: boolean;
+}
+
+/** The `.once` listeners that ran, by the element's listener function and their place in it. */
+const fired = new WeakMap<object, Set<number>>();
+
+/**
+ * Runs one listener of an element with Vue's event modifiers (`@press.once`,
+ * `@key-down.enter`, `@press.shift`), given the event's `args`. `owner` is
+ * the element's listener function, which NSH reads once per element, so
+ * `.once` is kept per element (each `v-for` row its own); `index` is the
+ * listener's place among the element's listeners of that event.
+ */
+export function __fire(
+  owner: object,
+  index: number,
+  handler: (...args: any[]) => unknown,
+  m: __ListenerModifiers,
+  args: unknown[],
+): void {
+  if (m.once && fired.get(owner)?.has(index)) return;
+  const e = args[0] as any;
+  if (m.keys && !m.keys.some((k) => keyMatches(e?.key, k))) return;
+  if (m.mods || m.exact) {
+    const held = e?.modifiers;
+    if (!held) return;
+    const wanted = m.mods ?? [];
+    if (!wanted.every((k) => held[k])) return;
+    if (m.exact && (["control", "alt", "shift", "platform"] as const).some((k) => held[k] && !wanted.includes(k))) return;
+  }
+  if (m.stop) e?.stopPropagation?.();
+  if (m.once) {
+    let ran = fired.get(owner);
+    if (!ran) fired.set(owner, (ran = new Set()));
+    ran.add(index);
+  }
+  handler(...args);
+}
+
+/** Whether `KeyEvent.key` is the key a modifier names (`Enter`, a letter in either case). */
+function keyMatches(key: unknown, wanted: string): boolean {
+  if (typeof key !== "string") return false;
+  return key === wanted || (wanted.length === 1 && key.toLowerCase() === wanted.toLowerCase());
+}
+
 /** A `v-for` pattern's default: `value`, or the default while it is `undefined` (`{ tags = [] }`). */
 export function __fallback<T, D>(value: T, fallback: () => D): Exclude<T, undefined> | D {
   return value === undefined ? fallback() : (value as Exclude<T, undefined>);

@@ -776,6 +776,15 @@ impl Gen {
         } else {
             None
         };
+        // Listeners of one event, which Vue runs each of (`@key-down.enter` and
+        // `@key-down.esc`): one prop that calls them in turn.
+        let mut listeners: HashMap<String, usize> = HashMap::new();
+        for attr in &e.attrs {
+            if let Some(("on", Some(event), _)) = attr.split() {
+                *listeners.entry(handler_name(dom_event(event, nsh_control))).or_default() += 1;
+            }
+        }
+        let mut merged: Vec<(String, Vec<Out>)> = Vec::new();
         for attr in &e.attrs {
             match attr.split() {
                 _ if choice.is_some() && matches!(attr.name.as_str(), "value" | ":value" | "v-bind:value") => {}
@@ -850,13 +859,14 @@ impl Gen {
                     }
                 }
                 Some(("on", Some(event), modifiers)) => {
-                    if let Some(m) = modifiers.first() {
-                        self.error(
-                            attr.name_offset,
-                            format!("the event modifier `.{m}` is not supported: NSH handlers take one event object"),
-                        );
-                        continue;
-                    }
+                    let event = dom_event(event, nsh_control);
+                    let spec = match listener_modifiers(event, &modifiers) {
+                        Ok(spec) => spec,
+                        Err(message) => {
+                            self.error(attr.name_offset, message);
+                            continue;
+                        }
+                    };
                     if event == "click" && nsh_control {
                         self.error(
                             attr.name_offset,
@@ -865,11 +875,31 @@ impl Gen {
                         continue;
                     }
                     if let Some(handler) = self.attr_expr_at(attr, Mode::Handler) {
-                        self.out.push(" ");
-                        self.out.mark(attr.prop_offset());
-                        self.out.push(&format!("{}={{", handler_name(event)));
+                        let prop = handler_name(event);
+                        let shared = listeners.get(&prop).is_some_and(|n| *n > 1);
+                        if spec.is_none() && !shared {
+                            self.out.push(" ");
+                            self.out.mark(attr.prop_offset());
+                            self.out.push(&format!("{prop}={{"));
+                            self.out.expression(&handler);
+                            self.out.push("}");
+                            continue;
+                        }
+                        // A listener with modifiers, or one of several: a call of
+                        // `__fire` in the element's own listener function (below).
+                        let outer = std::mem::take(&mut self.out);
+                        let index = merged
+                            .iter()
+                            .find(|(p, _)| *p == prop)
+                            .map_or(0, |(_, pieces)| pieces.len());
+                        self.out.push(&format!("__fire(__l, {index}, "));
                         self.out.expression(&handler);
-                        self.out.push("}");
+                        self.out.push(&format!(", {}, __args); ", spec.as_deref().unwrap_or("{}")));
+                        let piece = std::mem::replace(&mut self.out, outer);
+                        match merged.iter_mut().find(|(p, _)| *p == prop) {
+                            Some((_, pieces)) => pieces.push(piece),
+                            None => merged.push((prop, vec![piece])),
+                        }
                     }
                 }
                 Some(("on", None, _)) => {
@@ -903,6 +933,18 @@ impl Gen {
                     format!("the directive v-{other} is not supported"),
                 ),
             }
+        }
+        // A function literal, which NSH reads once per element (a call would be
+        // a getter, made again at each read), so `.once` keeps its state on it.
+        for (prop, pieces) in merged {
+            self.helpers.insert("__fire");
+            self.out.push(&format!(
+                " {prop}={{function __l(...__args: any[]) {{ "
+            ));
+            for piece in pieces {
+                self.out.append(piece);
+            }
+            self.out.push("}}");
         }
         match (static_class, dynamic_class, show) {
             (Some(s), None, None) => self.out.push(&format!(" class={}", json(&s))),
@@ -1191,6 +1233,92 @@ impl Gen {
             camel(&prop)
         ));
     }
+}
+
+/// The DOM's names of NSH's key events on its elements: `@keydown` is `@key-down`.
+fn dom_event(event: &str, nsh_control: bool) -> &str {
+    match event {
+        "keydown" if nsh_control => "key-down",
+        "keyup" if nsh_control => "key-up",
+        _ => event,
+    }
+}
+
+/// What an event's modifiers ask of its listener, as the runtime's
+/// `__on` takes it (`{ once: true, keys: ["Enter"] }`); `None` when they ask
+/// nothing of it (none, or `.prevent` and `.stop` where NSH already does it).
+fn listener_modifiers(event: &str, modifiers: &[&str]) -> Result<Option<String>, String> {
+    let key_event = matches!(event, "key-down" | "key-up" | "keyDown" | "keyUp");
+    let touch_event = event.starts_with("touch");
+    let mut parts = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    let mut mods = Vec::new();
+    for &m in modifiers {
+        match m {
+            "once" => parts.push("once: true".to_owned()),
+            "stop" if key_event => {
+                return Err("`.stop` on a key event is not supported: NSH's key events reach every listening view around the focused one, and none can stop them".into());
+            }
+            "stop" if touch_event => parts.push("stop: true".to_owned()),
+            // A press goes to the innermost view that takes it, and NSH's
+            // other events go to their listener alone: stopped already.
+            "stop" => {}
+            "prevent" if key_event => {
+                return Err("`.prevent` on a key event is not supported: NSH decides a key's default before listeners run; mount a `captureKeys` policy to keep a key from the platform".into());
+            }
+            // NSH's events have no default action to prevent (a form's submit).
+            "prevent" => {}
+            "ctrl" => mods.push("\"control\""),
+            "alt" => mods.push("\"alt\""),
+            "shift" => mods.push("\"shift\""),
+            "meta" => mods.push("\"platform\""),
+            "exact" => parts.push("exact: true".to_owned()),
+            "self" | "capture" | "passive" | "native" | "middle" => {
+                return Err(format!(
+                    "the event modifier `.{m}` is not supported: NSH events have no target or phase to choose"
+                ));
+            }
+            key if key_event => keys.extend(key_names(key)),
+            "left" | "right" => {
+                return Err(format!(
+                    "the event modifier `.{m}` is not supported on @{event}: NSH's presses do not say which mouse button"
+                ));
+            }
+            key => {
+                return Err(format!(
+                    "the key modifier `.{key}` is for @key-down and @key-up, not @{event}"
+                ));
+            }
+        }
+    }
+    if !keys.is_empty() {
+        let keys: Vec<String> = keys.iter().map(|k| json(k)).collect();
+        parts.push(format!("keys: [{}]", keys.join(", ")));
+    }
+    if !mods.is_empty() {
+        parts.push(format!("mods: [{}]", mods.join(", ")));
+    }
+    Ok((!parts.is_empty()).then(|| format!("{{ {} }}", parts.join(", "))))
+}
+
+/// The `KeyEvent.key` values a key modifier names: Vue's aliases
+/// (`.enter`, `.esc`, `.delete`, `.up`), else the key in the DOM's spelling
+/// (`.page-down` is `PageDown`, `.a` is `a`).
+fn key_names(modifier: &str) -> Vec<String> {
+    let named: &[&str] = match modifier {
+        "enter" => &["Enter"],
+        "tab" => &["Tab"],
+        "delete" => &["Delete", "Backspace"],
+        "esc" => &["Escape"],
+        "space" => &[" "],
+        "up" => &["ArrowUp"],
+        "down" => &["ArrowDown"],
+        "left" => &["ArrowLeft"],
+        "right" => &["ArrowRight"],
+        _ if modifier.chars().count() == 1 => return vec![modifier.to_owned()],
+        _ => return vec![pascal(modifier)],
+    };
+    named.iter().map(|k| (*k).to_owned()).collect()
 }
 
 /// Whether `e` is a `<slot>` (written as a child, not an element).

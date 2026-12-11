@@ -42,3 +42,16 @@ test("v-for patterns read each part of the item, and follow it", async () => {
   await app.press("Rename");
   await app.waitFor("Row 1: Grace is admin, first tag math");
 });
+
+test("@press.once fires once; @press.shift only with Shift held", async () => {
+  const app = await open("./App.tsx");
+  await app.press("Once");
+  await app.press("Once");
+  await app.waitFor("Once: 1");
+  await app.press("Shifted");
+  await app.waitFor("Shifted: 0");
+  await app.keyboard.down("shift");
+  await app.press("Shifted");
+  await app.keyboard.up("shift");
+  await app.waitFor("Shifted: 1");
+});

@@ -5,6 +5,7 @@ import { nextTick, ref } from "vue";
 import Card from "./Card.vue";
 import Probe from "./Probe.vue";
 import Patterns from "./Patterns.vue";
+import Modifiers from "./Modifiers.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
 import { made } from "./probe";
@@ -46,5 +47,6 @@ async function reveal() {
     <Button @press="tabs.push('Two')"><Text>Add tab</Text></Button>
 
     <Patterns />
+    <Modifiers />
   </View>
 </template>

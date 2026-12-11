@@ -137,8 +137,12 @@ fn unsupported_input_is_refused() {
             "v-show on a .vue component is not supported",
         ),
         (
-            "<script setup>import { View } from 'nsh'</script><template><View @press.stop=\"f\" /></template>",
-            "the event modifier `.stop` is not supported",
+            "<script setup>import { View } from 'nsh'</script><template><View @key-down.stop=\"f\" /></template>",
+            "`.stop` on a key event is not supported",
+        ),
+        (
+            "<script setup>import { View } from 'nsh'</script><template><View @press.enter=\"f\" /></template>",
+            "the key modifier `.enter` is for @key-down and @key-up, not @press",
         ),
         (
             "<script setup>import { View } from 'nsh'</script><template><View style=\"color: red\" /></template>",
@@ -529,4 +533,19 @@ fn v_for_patterns_read_the_item_where_they_are_used() {
     );
     assert!(code.contains("{__str(__omit(__item1(), [\"id\", \"user\"]))}"), "{code}");
     assert!(code.contains("{__str(__item2()[0])}{__str(__item2()[2])}{__str(__item2().slice(3))}"), "{code}");
+}
+
+#[test]
+fn event_modifiers_wrap_the_listener() {
+    let code = compile(
+        "Keys.vue",
+        "<script setup>\nimport { View } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(0)\n</script>\n<template>\n  <View @press.once.stop.prevent=\"n++\" @keydown.ctrl.page-down.exact=\"n--\" @key-down=\"stop\" @submit.prevent=\"go\" @touch-start.stop=\"go\" />\n</template>",
+    );
+    assert!(code.contains("onPress={function __l(...__args: any[]) { __fire(__l, 0, () => { n.value++\n}, { once: true }, __args); }}"), "{code}");
+    assert!(
+        code.contains("__fire(__l, 0, () => { n.value--\n}, { exact: true, keys: [\"PageDown\"], mods: [\"control\"] }, __args); __fire(__l, 1, __props.stop, {}, __args); }}"),
+        "{code}"
+    );
+    assert!(code.contains("onSubmit={__props.go}"), "{code}");
+    assert!(code.contains("onTouchStart={function __l(...__args: any[]) { __fire(__l, 0, __props.go, { stop: true }, __args); }}"), "{code}");
 }
