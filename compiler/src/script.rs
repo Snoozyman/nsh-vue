@@ -198,6 +198,10 @@ const REACTIVE_FUNCTIONS: &[&str] = &["reactive"];
 /// Vue's module, which a `.vue` file may import from as it does in Vue:
 /// its imports are `nsh-vue`'s.
 const VUE: &str = "vue";
+const PINIA: &str = "pinia";
+
+/// What `"pinia"` gives in a .vue file: the runtime's stores, not Vue's.
+const PINIA_EXPORTS: &[&str] = &["StoreApi", "StoreDefinition", "defineStore", "storeToRefs"];
 pub(crate) const RUNTIME: &str = "nsh-vue";
 
 /// What `nsh-vue` (`runtime/index.ts`) exports to apps: what an import
@@ -211,7 +215,10 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "Slots",
     "WatchOptions",
     "WatchStopHandle",
+    "StoreApi",
+    "StoreDefinition",
     "computed",
+    "defineStore",
     "hasInjectionContext",
     "inject",
     "isReactive",
@@ -225,6 +232,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "reactive",
     "ref",
     "shallowRef",
+    "storeToRefs",
     "toRaw",
     "toRef",
     "toRefs",
@@ -344,9 +352,9 @@ impl Reader<'_> {
         match statement {
             Statement::ImportDeclaration(import) => {
                 let source = import.source.value.as_str();
-                let from = if source == VUE { RUNTIME } else { source };
-                if source == VUE {
-                    // `from "vue"` reads `nsh-vue`'s exports.
+                let from = if source == VUE || source == PINIA { RUNTIME } else { source };
+                if source == VUE || source == PINIA {
+                    // `from "vue"` (and `"pinia"`) reads `nsh-vue`'s exports.
                     self.edits
                         .push((import.source.span, Some(format!("{RUNTIME:?}"))));
                 } else if let Some(stem) = source.strip_suffix(".vue")
@@ -366,7 +374,16 @@ impl Reader<'_> {
                         && let ModuleExportName::IdentifierName(imported) = &s.imported
                     {
                         let name = imported.name.as_str();
-                        if !RUNTIME_EXPORTS.contains(&name) {
+                        if source == PINIA && !PINIA_EXPORTS.contains(&name) {
+                            self.error(
+                                s.span,
+                                format!(
+                                    "`{name}` is Pinia's, and nsh-vue does not have it: nsh-vue's stores need no plugin; it has `defineStore` and `storeToRefs`"
+                                ),
+                            );
+                        } else if source == VUE && PINIA_EXPORTS.contains(&name) {
+                            self.error(s.span, format!("`{name}` is Pinia's: import it from \"pinia\""));
+                        } else if !RUNTIME_EXPORTS.contains(&name) {
                             self.error(
                                 s.span,
                                 format!(

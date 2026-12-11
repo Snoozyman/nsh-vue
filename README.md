@@ -252,6 +252,29 @@ Exported by `nsh-vue`:
 
 `provide` and `inject` work as in Vue, on one NSH `context`. `provide` is called in `<script setup>` or a composable it calls; the components the template renders, slot content included, `inject` the value of the nearest component above that provided the key. A component that provides a key itself still injects its ancestors' value for it. Key with a string or an `InjectionKey<T>` (`const key: InjectionKey<string> = Symbol()`). To provide something that changes, provide a ref. A component that provides nothing adds no provider to the tree.
 
+### Stores
+
+`defineStore` and `storeToRefs` are Pinia's, on nsh-vue's refs, with no plugin to install. Import them from `"pinia"` (in a `.ts` store file, add `"pinia": "nsh-vue"` to `nsh.json`'s `resolve.alias`) or from `nsh-vue`:
+
+```ts
+// stores.ts
+import { computed, ref } from "nsh-vue";
+import { defineStore } from "pinia";
+
+export const useCart = defineStore("cart", () => {
+  const items = ref<string[]>([]);
+  const count = computed(() => items.value.length);
+  function add(item: string) {
+    items.value.push(item);
+  }
+  return { items, count, add };
+});
+```
+
+A component calls `const cart = useCart()` and reads `cart.items`, `cart.count`, `cart.add("pear")`: the store's refs read and write as keys, as in Pinia. `const { count } = storeToRefs(cart)` takes its state and getters apart and keeps them live. An option store takes `{ state, getters, actions }`, with `this` the store in getters and actions. Every store has `$id`, `$patch({ ... })` (nested plain objects merged) or `$patch((store) => ...)`, and, for an option store, `$reset()`.
+
+The store is made when `defineStore` runs, at its module's top level, so its `computed`s and `watch`es belong to no component and live as long as the app. Pinia makes a store on first use, but on NSH a store made then would go away with the component that used it first. One store's setup that calls another's `useStore()` needs that one defined first. There is no `createPinia`, `$subscribe`, `$onAction`, `$state` or plugins.
+
 ## Not supported
 
 - `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.

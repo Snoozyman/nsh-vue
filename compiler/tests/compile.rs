@@ -672,3 +672,15 @@ fn transition_takes_over_its_childs_condition() {
         assert!(errors.contains(error), "{template}\n{errors}");
     }
 }
+
+#[test]
+fn pinia_imports_read_nsh_vue_s_stores() {
+    let code = compile(
+        "Cart.vue",
+        "<script setup>\nimport { Text } from 'nsh'\nimport { storeToRefs } from 'pinia'\nimport { useCart } from './stores'\nconst { count } = storeToRefs(useCart())\n</script>\n<template><Text>{{ count }}</Text></template>",
+    );
+    assert!(code.contains("import { storeToRefs } from \"nsh-vue\";"), "{code}");
+    let errors = refuse("<script setup>\nimport { createPinia } from 'pinia'\nimport { defineStore } from 'vue'\n</script>\n<template></template>");
+    assert!(errors.contains("`createPinia` is Pinia's, and nsh-vue does not have it: nsh-vue's stores need no plugin"), "{errors}");
+    assert!(errors.contains("`defineStore` is Pinia's: import it from \"pinia\""), "{errors}");
+}

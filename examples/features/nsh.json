@@ -1,1 +1,1 @@
-{ "name": "nsh-vue features", "id": "com.example.nshvuefeatures", "version": "1.0.0", "build": 1, "dependencies": { "nsh-vue": { "path": "../.." } }, "resolve": { "alias": { "#components": "./.nsh-vue/components.ts" } } }
+{ "name": "nsh-vue features", "id": "com.example.nshvuefeatures", "version": "1.0.0", "build": 1, "dependencies": { "nsh-vue": { "path": "../.." } }, "resolve": { "alias": { "#components": "./.nsh-vue/components.ts", "pinia": "nsh-vue" } } }

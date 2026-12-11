@@ -179,3 +179,23 @@ test("onErrorCaptured catches what a component below throws, as Vue's boundary c
   await app.waitFor("Caught: broken in setup");
   await app.waitFor("Seen on the way: 1");
 });
+
+test("defineStore: a setup store outlives the component that used it first", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Cart: 0 items, changed 0");
+  await app.press("Add apple");
+  await app.press("Drop the adder");
+  await app.press("Add pear");
+  await app.waitFor("Cart: 2 items, changed 2");
+});
+
+test("defineStore: an option store's state, getters, actions, $patch and $reset", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Counter: 0, 0 by nobody");
+  await app.press("Count up");
+  await app.waitFor("Counter: 2, 4 by nobody");
+  await app.press("Patch");
+  await app.waitFor("Counter: 2, 4 by patch");
+  await app.press("Reset counter");
+  await app.waitFor("Counter: 0, 0 by nobody");
+});
