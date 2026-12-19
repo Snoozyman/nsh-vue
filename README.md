@@ -357,7 +357,7 @@ Where it differs from vue-router:
 
 ## Coming from Vue in the browser
 
-NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 15 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The five left out draw SVG, render HTML (`v-html`) or fetch from the network, and `modal` is not ported yet.
+NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 16 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The four left out draw SVG, render HTML (`v-html`) or fetch from the network.
 
 | Browser | NSH |
 |---|---|

@@ -156,3 +156,17 @@ test("the app lists every example and shows the one picked", async () => {
   await app.press("text:Count");
   await app.waitFor("1");
 });
+
+test("modal", async () => {
+  const app = await example("modal");
+  await app.press("Show Modal");
+  // The header slot is the parent's; the body and footer show their fallbacks.
+  await app.waitFor("Custom Header");
+  await app.waitFor("default body");
+  await app.waitFor("default footer");
+  if (app.shows("default header")) throw new Error("the header's fallback shows beside the slot passed");
+  await app.press("OK");
+  await app.waitUntil(() => !app.shows("Custom Header"));
+  await app.press("Show Modal");
+  await app.waitFor("Custom Header");
+});
