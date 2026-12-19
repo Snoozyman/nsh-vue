@@ -2,7 +2,7 @@
 
 Write screens and components of a [Native Shell (NSH)](https://nsh.dev) app as Vue single-file components (`<script setup>`, `ref`, `computed`, `v-if`, `v-for`, `v-model`) alongside TSX. nsh-vue compiles each `.vue` file to a `.tsx` file beside it, which NSH builds as the app's own TSX: there is no virtual DOM and no Vue runtime, and a `ref` is an NSH signal.
 
-It is an option. TSX apps are unaffected. An app can mix `.tsx` and `.vue` files, and its entry stays `App.tsx`, which calls `mount`. It works with NSH as it is: NSH only ever sees TSX, so `nsh dev`, `nsh check`, `nsh test`, packaging and over-the-air updates treat the compiled files like any other.
+It is an option. TSX apps are unaffected. An app can be all `.vue` files, with `App.vue` as the app (below), or mix `.vue` and `.tsx` files. It works with NSH as it is: NSH only ever sees TSX, so `nsh dev`, `nsh check`, `nsh test`, packaging and over-the-air updates treat the compiled files like any other.
 
 ## Install
 
@@ -123,18 +123,17 @@ Volar checks the script of each `.vue` file, not its template (`"skipTemplateCod
 
 ## A complete example
 
-`App.tsx` is the entry. It imports the component and mounts it:
+`App.vue` is the app. nsh-vue compiles it to `App.tsx`, NSH's entry, which mounts it:
 
-```tsx
-import { mount } from "nsh";
+```vue
+<script setup lang="ts">
 import { Window } from "nsh/desktop";
-import Counter from "./Counter"; // Counter.tsx, compiled from Counter.vue
+import Counter from "./Counter.vue";
+</script>
 
-mount(() => (
-  <Window id="main">
-    <Counter />
-  </Window>
-));
+<template>
+  <Window id="main"><Counter /></Window>
+</template>
 ```
 
 `Counter.vue` uses `ref`, `computed`, `v-for`, `v-if`, `@press` on a `Button` and `v-model` on an `Input`:

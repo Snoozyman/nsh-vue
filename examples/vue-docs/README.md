@@ -1,6 +1,6 @@
 # Vue's examples on NSH
 
-15 of the 20 examples on [vuejs.org/examples](https://vuejs.org/examples/), each a folder, run on NSH with nsh-vue. `examples.test.tsx` drives each one as a user would and checks what the Vue version shows.
+15 of the 20 examples on [vuejs.org/examples](https://vuejs.org/examples/), each a folder, run on NSH with nsh-vue. `examples.test.ts` drives each one as a user would and checks what the Vue version shows.
 
 ```sh
 nsh-vue dev    # every example in one window: pick one in the list

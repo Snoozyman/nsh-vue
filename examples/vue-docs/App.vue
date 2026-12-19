@@ -42,7 +42,7 @@ const current = ref(0);
 
 <!-- The examples in one window: pick one in the list, and it shows beside it.
      nsh-vue compiles this file to App.tsx, the app's entry. A test opens one
-     example alone through .nsh-vue/mount.tsx (see examples.test.tsx). -->
+     example alone through .nsh-vue/mount.tsx (see examples.test.ts). -->
 <template>
   <Window id="main" title="Vue's examples on NSH">
     <View class="flex-1 flex-row bg-background text-foreground">
