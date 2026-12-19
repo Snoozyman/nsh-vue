@@ -160,6 +160,9 @@ struct Gen {
     moving: Vec<(usize, String, bool)>,
     /// The script imports `onUpdated`: each template value tells `__u` it was read again.
     updated: bool,
+    /// The value being written is a prop of a .vue component, the child's to
+    /// show: no update of this component's (`onUpdated`).
+    component_prop: bool,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -243,7 +246,7 @@ pub(crate) fn generate(
         imports.extend(s.imports.iter().map(|(k, v)| (k.clone(), v.clone())));
         helpers.extend(s.helpers.iter().copied());
     }
-    for reserved in ["__props", "__emit", "__attrs"] {
+    for reserved in ["__props", "__emit", "__attrs", "__u"] {
         if bindings.contains_key(reserved) {
             let block = sfc.script_setup.as_ref().or(sfc.script.as_ref());
             return Err(vec![Diagnostic::new(
@@ -276,6 +279,7 @@ pub(crate) fn generate(
         reads_attrs: false,
         spreads_attrs: false,
         updated: setup.uses_updated,
+        component_prop: false,
     };
     let units = g.units(&nodes);
     // The element the parent's attributes fall through to, as in Vue: the
@@ -508,7 +512,9 @@ impl Gen {
                 }
                 // A component that imports `onUpdated`: reading the value again
                 // is a change its template shows.
-                if mode == Mode::Value && self.updated {
+                // A prop of a .vue component is the child's to show (and its own
+                // `onUpdated`'s); the child also reads it untracked, in handlers.
+                if mode == Mode::Value && self.updated && !self.component_prop {
                     self.helpers.insert("__updated");
                     let prefix = "__updated(__u, (";
                     e.code = format!("{prefix}{}))", e.code);
@@ -1033,7 +1039,10 @@ impl Gen {
                         self.error(attr.name_offset, REF_ON_COMPONENT);
                         continue;
                     }
-                    let Some(value) = self.attr_expr_at(attr, Mode::Value) else {
+                    self.component_prop = vue_component;
+                    let value = self.attr_expr_at(attr, Mode::Value);
+                    self.component_prop = false;
+                    let Some(value) = value else {
                         continue;
                     };
                     let prop = match arg {
@@ -1055,7 +1064,10 @@ impl Gen {
                     self.out.push("}");
                 }
                 Some(("bind", None, _)) => {
-                    if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
+                    self.component_prop = vue_component;
+                    let value = self.attr_expr_at(attr, Mode::Value);
+                    self.component_prop = false;
+                    if let Some(value) = value {
                         self.out.push(" ");
                         self.out.mark(attr.name_offset);
                         self.out.push("{...");

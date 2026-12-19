@@ -3,6 +3,7 @@ import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { onUpdated, ref } from "vue";
 import { updates } from "./probe";
+import UpdatedChild from "./UpdatedChild.vue";
 
 const count = ref(0);
 const shown = ref(false);
@@ -17,6 +18,7 @@ onUpdated(() => {
   <View class="gap-1">
     <Text>Count: {{ count }}</Text>
     <Text v-if="shown">Shown</Text>
+    <UpdatedChild :label="count" />
     <View class="flex-row flex-wrap gap-2">
       <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="count++"><Text>Count once</Text></Button>
       <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="count += 1; count += 1"><Text>Count twice</Text></Button>

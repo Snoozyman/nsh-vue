@@ -329,8 +329,20 @@ test("onUpdated runs once per turn the template shows a change, not on the first
   // A v-if branch that comes is one too.
   await app.press("Toggle shown");
   await app.waitFor("Updates: 3");
+  // A child reading a prop the template passes, in a handler, shows nothing.
+  await app.press("Read the label");
+  await new Promise((r) => setTimeout(r, 50));
+  if (!app.shows("Updates: 3")) throw new Error(`after a read in a handler: ${app.texts().find((t) => t.startsWith("Updates"))}`);
   // A change the component does not show is none.
   await app.press("Count up");
   await new Promise((r) => setTimeout(r, 50));
   if (!app.shows("Updates: 3")) throw new Error(`after an unrelated change: ${app.texts().find((t) => t.startsWith("Updates"))}`);
+});
+
+test("onUpdated stops a hook that keeps updating its own template, after 100 in a row", async () => {
+  const app = await open("./.nsh-vue/mount.tsx", { host: { params: { component: "RunawayHost" } } });
+  await app.press("Start the runaway");
+  await app.waitFor(
+    "Caught: nsh-vue: onUpdated changed what its own template shows 100 times in a row: a hook that writes state its component shows updates it again",
+  );
 });

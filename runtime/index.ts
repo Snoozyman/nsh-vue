@@ -577,6 +577,10 @@ export interface __Updates {
   /** Its views are made: what its template reads again from now on is an update. */
   live: boolean;
   queued: boolean;
+  /** Its hooks are running: an update now is one they made. */
+  running: boolean;
+  /** How many times in a row the hooks updated the template again. */
+  chain: number;
 }
 
 /**
@@ -598,7 +602,7 @@ export function onUpdated(fn: () => void) {
 
 /** The compiler's start of a component that imports `onUpdated`: where its hooks go. */
 export function __updates(): __Updates {
-  const updates: __Updates = { hooks: [], live: false, queued: false };
+  const updates: __Updates = { hooks: [], live: false, queued: false, running: false, chain: 0 };
   if (frame) frame.updates = updates;
   // As `onMounted`'s: after the first render, whose reads are no update.
   effect(() =>
@@ -619,14 +623,30 @@ export function __updates(): __Updates {
  */
 export function __updated<T>(updates: __Updates, value: T): T {
   if (updates.live && !updates.queued && updates.hooks.length > 0) {
+    // A hook that writes what its own template shows updates it again: as
+    // Vue, stop after 100 in a row rather than run forever.
+    updates.chain = updates.running ? updates.chain + 1 : 0;
+    if (updates.chain > 100) {
+      updates.chain = 0;
+      throw new Error(
+        "nsh-vue: onUpdated changed what its own template shows 100 times in a row: a hook that writes state its component shows updates it again",
+      );
+    }
     updates.queued = true;
     queueMicrotask(() => {
       updates.queued = false;
-      if (updates.live) for (const hook of updates.hooks) untracked(hook);
+      if (!updates.live) return;
+      updates.running = true;
+      try {
+        for (const hook of updates.hooks) untracked(hook);
+      } finally {
+        updates.running = false;
+      }
     });
   }
   return value;
 }
+
 
 /**
  * A promise that resolves once the view shows what was just written. NSH
