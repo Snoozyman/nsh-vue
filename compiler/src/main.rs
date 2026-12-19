@@ -6,6 +6,9 @@
 //!   exits as it does: `nsh-vue dev`, `nsh-vue test`, `nsh-vue build`,
 //!   `nsh-vue package`… While `nsh dev` and `nsh run` run, a changed `.vue`
 //!   file is compiled again, and NSH's hot reload takes the new `.tsx`.
+//! - `nsh-vue init [dir]` creates an app whose app is `App.vue`: `nsh init`,
+//!   then the runtime (`nsh add`), then `App.vue` and `App.test.ts` in place
+//!   of the `App.tsx` and `App.test.tsx` that `nsh init` wrote.
 //! - `nsh-vue check [args…]` runs `nsh check` and shows its errors in
 //!   compiled files at their `.vue` lines.
 //! - `nsh-vue watch [dir]` compiles, then again on each change, until
@@ -29,6 +32,9 @@ use nsh_vue::layout::Layout;
 const USAGE: &str = "\
 usage: nsh-vue <nsh command> [args…]   compile the .vue files, then run `nsh <command>`
                                        (dev and run compile again on each change)
+       nsh-vue init [dir] [--name <name>] [--runtime <dir>]
+                                       an app of .vue files: `nsh init`, the runtime
+                                       (from GitHub, or the checkout at <dir>) and App.vue
        nsh-vue check [args…]           `nsh check`, its errors at their .vue lines
        nsh-vue watch [dir]             compile on each change, without nsh
        nsh-vue compile [dir]           compile once, without nsh
@@ -41,7 +47,6 @@ const LONG_RUNNING: &[&str] = &["dev", "run"];
 /// The `nsh` commands that need no compiled files.
 const NO_COMPILE: &[&str] = &[
     "help",
-    "init",
     "keygen",
     "upgrade",
     "component",
@@ -68,6 +73,7 @@ fn main() -> ExitCode {
         ["compile", file] if file.ends_with(".vue") => compile(file),
         ["compile", dir] => compile_dir(Path::new(dir)),
         ["check", rest @ ..] => check(&app_dir(), rest),
+        ["init", rest @ ..] => init(rest),
         [command, rest @ ..] if !command.starts_with('-') => nsh(command, rest),
         _ => {
             eprintln!("{USAGE}");
@@ -297,6 +303,188 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
         eprintln!("{}", errors.line(line));
     }
     exit_code(Some(output.status))
+}
+
+/// Where `nsh-vue init` takes the runtime from without `--runtime`.
+const RUNTIME: &str = "github:Snoozyman/nsh-vue";
+
+/// The app `nsh-vue init` writes: `nsh init`'s counter, as a `.vue` file.
+const STARTER_APP: &str = r#"<script setup lang="ts">
+import { Text, View } from "nsh";
+import { ref } from "vue";
+
+const count = ref(0);
+</script>
+
+<template>
+  <View
+    class="flex-1 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] items-center justify-center gap-4 bg-background"
+  >
+    <Text class="text-3xl font-semibold text-foreground">{{ count }}</Text>
+    <View role="button" class="rounded-(--radius) bg-primary px-5 py-3 active:bg-primary/90" @press="count++">
+      <Text class="text-lg text-primary-foreground">Tap</Text>
+    </View>
+  </View>
+</template>
+"#;
+
+const STARTER_TEST: &str = r#"import { expect, open, test } from "nsh/test";
+
+// App.tsx is compiled from App.vue: run the tests with `nsh-vue test`.
+test("counts taps", async () => {
+  const app = await open("./App.tsx");
+  expect(app.texts()).toContain("0");
+  await app.press("Tap");
+  await app.press("Tap");
+  expect(app.texts()).toContain("2");
+});
+"#;
+
+/// `nsh-vue init [dir] [--name <name>] [--runtime <dir>]`: `nsh init` of a
+/// TSX app, the runtime added to it, and `App.vue` and `App.test.ts` in
+/// place of the `App.tsx` and `App.test.tsx` that `nsh init` wrote. Files
+/// that were there before are kept; a directory that is an app already
+/// (`nsh.json`) is refused.
+fn init(args: &[&str]) -> ExitCode {
+    let mut dir: Option<&str> = None;
+    let mut runtime: Option<&str> = None;
+    let mut pass: Vec<&str> = Vec::new();
+    let mut rest = args.iter().copied();
+    while let Some(arg) = rest.next() {
+        match arg {
+            "--runtime" => match rest.next() {
+                Some(path) => runtime = Some(path),
+                None => return init_usage("--runtime needs the directory of an nsh-vue checkout"),
+            },
+            "--name" => match rest.next() {
+                Some(name) => pass.extend(["--name", name]),
+                None => return init_usage("--name needs a name"),
+            },
+            _ if arg.starts_with("--name=") => pass.push(arg),
+            "-v" | "--verbose" => pass.push(arg),
+            _ if arg.starts_with("--template") || arg.starts_with("--nsh-source") => {
+                return init_usage(
+                    "nsh-vue init makes a TSX app, whose components are .vue files; for a Rust app run `nsh init`",
+                );
+            }
+            _ if arg.starts_with('-') => return init_usage(&format!("unknown option {arg}")),
+            _ if dir.is_none() => dir = Some(arg),
+            _ => return init_usage(&format!("one directory only, not also {arg}")),
+        }
+    }
+    let dir = PathBuf::from(dir.unwrap_or("."));
+    // Relative to where nsh-vue runs, not to the app, where `nsh add` runs.
+    let runtime = match runtime.map(std::fs::canonicalize).transpose() {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("--runtime {}: {e}", runtime.unwrap_or_default());
+            return ExitCode::from(1);
+        }
+    };
+    if dir.join("nsh.json").exists() {
+        eprintln!(
+            "{} already has an app (nsh.json); to write its components as .vue files, add the runtime: `nsh add {RUNTIME}`",
+            dir.display()
+        );
+        return ExitCode::from(1);
+    }
+    let had = |name: &str| dir.join(name).exists();
+    let (had_tsx, had_test, had_vue) = (had("App.tsx"), had("App.test.tsx"), had("App.vue"));
+
+    let status = Command::new(nsh_program())
+        .arg("init")
+        .arg(&dir)
+        .args(&pass)
+        .args(["--template", "ts"])
+        .status();
+    match status {
+        Err(e) => return cannot_run(e),
+        Ok(status) if !status.success() => return exit_code(Some(status)),
+        Ok(_) => {}
+    }
+
+    let mut add = Command::new(nsh_program());
+    add.arg("add").current_dir(&dir);
+    match &runtime {
+        Some(path) => add.arg("--path").arg(path),
+        None => add.arg(RUNTIME),
+    };
+    match add.status() {
+        Err(e) => return cannot_run(e),
+        Ok(status) if !status.success() => {
+            eprintln!(
+                "the app is made, but the runtime could not be added: run `nsh add {RUNTIME}` in it"
+            );
+            return exit_code(Some(status));
+        }
+        Ok(_) => {}
+    }
+
+    let write = |name: &str, contents: &str| -> bool {
+        match std::fs::write(dir.join(name), contents) {
+            Ok(()) => true,
+            Err(e) => {
+                eprintln!("cannot write {name}: {e}");
+                false
+            }
+        }
+    };
+    // What `nsh init` wrote in this run gives way to the .vue app.
+    if !had_tsx {
+        let _ = std::fs::remove_file(dir.join("App.tsx"));
+        if !had_vue && !write("App.vue", STARTER_APP) {
+            return ExitCode::from(1);
+        }
+        if !ignore_compiled_app(&dir) {
+            return ExitCode::from(1);
+        }
+    } else {
+        eprintln!(
+            "note: kept the App.tsx that was there, which stays the app; App.vue is the app only without one"
+        );
+    }
+    if !had_test {
+        let _ = std::fs::remove_file(dir.join("App.test.tsx"));
+        if !had("App.test.ts") && !write("App.test.ts", STARTER_TEST) {
+            return ExitCode::from(1);
+        }
+    }
+
+    if !Seen::default().compile(&dir) {
+        return ExitCode::from(1);
+    }
+    let cd = if dir == Path::new(".") {
+        String::new()
+    } else {
+        format!("cd {} && ", dir.display())
+    };
+    println!("→ run it with `{cd}nsh-vue dev`, test it with `nsh-vue test`");
+    ExitCode::SUCCESS
+}
+
+fn init_usage(why: &str) -> ExitCode {
+    eprintln!("{why}\nusage: nsh-vue init [dir] [--name <name>] [--runtime <dir>]");
+    ExitCode::from(2)
+}
+
+/// Lists the compiled `App.tsx` in the app's `.gitignore`.
+fn ignore_compiled_app(dir: &Path) -> bool {
+    let path = dir.join(".gitignore");
+    let mut text = std::fs::read_to_string(&path).unwrap_or_default();
+    if text.lines().any(|line| line.trim() == "/App.tsx") {
+        return true;
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str("# Compiled from App.vue by nsh-vue.\n/App.tsx\n");
+    match std::fs::write(&path, text) {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("cannot write .gitignore: {e}");
+            false
+        }
+    }
 }
 
 fn compile(file: &str) -> ExitCode {
