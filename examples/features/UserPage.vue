@@ -12,12 +12,12 @@ const likes = ref(0);
 </script>
 
 <template>
-  <View class="gap-1">
+  <View class="gap-1 p-3">
     <Text>User {{ props.id }} (route {{ route.params.id }})</Text>
     <RouteWatcher />
     <Text>Likes {{ props.id }}: {{ likes }}</Text>
-    <Button @press="likes++"><Text>Like {{ props.id }}</Text></Button>
-    <Button @press="router.push(`/users/${Number(props.id) + 1}?from=${props.id}`)"><Text>Next user</Text></Button>
-    <Button @press="router.back()"><Text>Back home</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="likes++"><Text>Like {{ props.id }}</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="router.push(`/users/${Number(props.id) + 1}?from=${props.id}`)"><Text>Next user</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="router.back()"><Text>Back home</Text></Button>
   </View>
 </template>

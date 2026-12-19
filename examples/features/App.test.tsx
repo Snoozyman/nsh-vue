@@ -31,11 +31,13 @@ test("nextTick finds what a v-if just made", async () => {
 
 test("inject reads the nearest provider, slotted children included", async () => {
   const app = await open("./App.tsx", tall);
+  // Tabs reads no provider above it; the tabs in its slot read its own.
   await app.waitFor("Tabs parent: none");
-  await app.waitFor("One in Tabs");
-  await app.waitFor("Lone in none");
+  await app.waitFor("One's panel");
+  await app.waitFor("Lone: a Tab outside any Tabs, with no list to join");
   await app.press("Add tab");
-  await app.waitFor("Two in Tabs");
+  await app.press("Two");
+  await app.waitFor("Two's panel");
 });
 
 test("v-for patterns read each part of the item, and follow it", async () => {
@@ -107,10 +109,12 @@ test("attributes a component does not declare fall through to its root", async (
 test("<Teleport to=\"body\"> shows its children above the page, unclipped", async () => {
   const app = await open("./App.tsx", tall);
   await app.waitFor("A toast above the page");
-  // Teleported, it is at the top of the window, over the page.
-  if (app.layout("id:toast")?.y !== 0) throw new Error(`teleported: ${JSON.stringify(app.layout("id:toast"))}`);
   // Disabled, it is in place: below every feature before it.
-  await app.press("Teleport in place");
+  if ((app.layout("id:toast")?.y ?? 0) <= 500) throw new Error(`in place: ${JSON.stringify(app.layout("id:toast"))}`);
+  // Teleported, it is at the top of the window, over the page.
+  await app.press("Teleport to body");
+  await app.waitUntil(() => app.layout("id:toast")?.y === 0);
+  await app.press("Keep in place");
   await app.waitUntil(() => (app.layout("id:toast")?.y ?? 0) > 500);
 });
 

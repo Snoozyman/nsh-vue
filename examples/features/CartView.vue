@@ -11,6 +11,6 @@ const { count } = storeToRefs(cart);
 <template>
   <View class="gap-1">
     <Text>Cart: {{ count }} items, changed {{ cart.changes }}</Text>
-    <Button @press="cart.add('pear')"><Text>Add pear</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="cart.add('pear')"><Text>Add pear</Text></Button>
   </View>
 </template>

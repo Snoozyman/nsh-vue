@@ -15,8 +15,8 @@ const rows = [1, 2, 3];
     <Text>Now: {{ count }}</Text>
     <Text v-memo="[step]">Memo: {{ count }}</Text>
     <Text v-for="r in rows" :key="r" v-memo="[r === selected]">Row {{ r }}{{ r === selected ? " picked" : "" }} at {{ count }}</Text>
-    <Button @press="count++"><Text>Count</Text></Button>
-    <Button @press="step++"><Text>Step</Text></Button>
-    <Button @press="selected = 2"><Text>Pick two</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="count++"><Text>Count</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="step++"><Text>Step</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="selected = 2"><Text>Pick two</Text></Button>
   </View>
 </template>

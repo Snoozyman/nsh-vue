@@ -10,7 +10,7 @@ const keys = ref("");
 
 <template>
   <View class="gap-1" focusable @keydown.ctrl.enter="keys += 'C'" @key-down.esc.exact="keys += 'E'">
-    <Button @press.once="once++"><Text>Once</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press.once="once++"><Text>Once</Text></Button>
     <Text>Once: {{ once }}</Text>
     <View @press.shift="shifted++"><Text>Shifted</Text></View>
     <Text>Shifted: {{ shifted }}</Text>

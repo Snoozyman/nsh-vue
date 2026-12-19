@@ -9,6 +9,6 @@ const route = useRoute();
 <template>
   <View class="gap-1">
     <Text>At: {{ route.fullPath }}</Text>
-    <RouterView class="h-80" />
+    <RouterView class="h-80 overflow-hidden rounded-md border border-border" />
   </View>
 </template>

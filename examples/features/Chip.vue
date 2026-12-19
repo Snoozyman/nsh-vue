@@ -11,7 +11,7 @@ const passed = computed(() => Object.keys(attrs).sort().join(" "));
 </script>
 
 <template>
-  <View class="rounded-(--radius) p-2">
+  <View class="self-start rounded-full border border-border px-3 py-1">
     <Text>Chip {{ label }} takes {{ passed }}</Text>
   </View>
 </template>

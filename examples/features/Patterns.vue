@@ -20,6 +20,6 @@ function rename() {
     <Text v-for="({ id, name, role = 'member', tags: [first = 'none'] }, i) in users" :key="id">
       Row {{ i + 1 }}: {{ name }} is {{ role }}, first tag {{ first }}
     </Text>
-    <Button @press="rename"><Text>Rename</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="rename"><Text>Rename</Text></Button>
   </View>
 </template>

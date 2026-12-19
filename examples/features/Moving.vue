@@ -30,26 +30,26 @@ function reverse() {
 
 <template>
   <View class="gap-1">
-    <Button @press="open = !open"><Text>Toggle note</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="open = !open"><Text>Toggle note</Text></Button>
     <Transition enter="fadeInUp" leave="fadeOutDown" @after-leave="left++">
       <Text v-if="open" testID="note" :style="{ padding: 4 }">A note that moves</Text>
     </Transition>
     <Text>Left: {{ left }}</Text>
-    <Button @press="pane = 1 - pane"><Text>Next pane</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="pane = 1 - pane"><Text>Next pane</Text></Button>
     <Transition mode="out-in">
       <Text v-if="pane === 0">First pane</Text>
       <Text v-else>Second pane</Text>
     </Transition>
-    <Button @press="peek = !peek"><Text>Toggle peek</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="peek = !peek"><Text>Toggle peek</Text></Button>
     <Transition appear enter="zoomIn" leave="zoomOut">
       <Text v-show="peek" testID="peek" class="text-sm">Peeking</Text>
     </Transition>
-    <View class="flex-row gap-1">
-      <Button @press="dropFirst"><Text>Drop first fruit</Text></Button>
-      <Button @press="bringBack"><Text>Bring a fruit back</Text></Button>
-      <Button @press="reverse"><Text>Reverse fruits</Text></Button>
+    <View class="flex-row flex-wrap gap-2">
+      <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="dropFirst"><Text>Drop first fruit</Text></Button>
+      <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="bringBack"><Text>Bring a fruit back</Text></Button>
+      <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="reverse"><Text>Reverse fruits</Text></Button>
     </View>
-    <View testID="fruits">
+    <View testID="fruits" class="gap-1 rounded-md bg-muted p-2">
       <TransitionGroup enter="fadeInRight" leave="fadeOutLeft" move="spring" @after-leave="gone++">
         <Text v-for="(fruit, i) in fruits" :key="fruit.id">{{ i + 1 }}. {{ fruit.name }}</Text>
       </TransitionGroup>

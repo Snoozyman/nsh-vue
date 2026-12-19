@@ -15,8 +15,8 @@ const label = ref("hello");
     <component :is="current" :label="label" />
     <component is="PaneB" label="static" />
     <Text>Panes made: {{ panes }}</Text>
-    <Button @press="label = 'world'"><Text>Relabel</Text></Button>
-    <Button @press="current = current === PaneA ? PaneB : PaneA"><Text>Switch</Text></Button>
-    <Button @press="current = null"><Text>Clear</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="label = 'world'"><Text>Relabel</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="current = current === PaneA ? PaneB : PaneA"><Text>Switch</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="current = null"><Text>Clear</Text></Button>
   </View>
 </template>

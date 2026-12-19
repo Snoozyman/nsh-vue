@@ -14,6 +14,6 @@ onErrorCaptured((err) => {
   <slot v-if="!error" />
   <View v-else class="gap-1">
     <Text>Caught: {{ error?.message }}</Text>
-    <Button @press="error = null"><Text>Try again</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="error = null"><Text>Try again</Text></Button>
   </View>
 </template>

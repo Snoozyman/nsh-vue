@@ -6,5 +6,5 @@ const route = useRoute();
 </script>
 
 <template>
-  <Text>Not found: {{ route.params.rest }}</Text>
+  <Text class="p-3">Not found: {{ route.params.rest }}</Text>
 </template>

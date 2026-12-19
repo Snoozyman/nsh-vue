@@ -11,6 +11,7 @@ import Dynamic from "./Dynamic.vue";
 import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
+import Section from "./Section.vue";
 import Errors from "./Errors.vue";
 import Stores from "./Stores.vue";
 import Routed from "./Routed.vue";
@@ -22,6 +23,7 @@ const shown = ref(true);
 const open = ref(false);
 const found = ref("not yet");
 const field = ref();
+const names = ["One", "Two", "Three", "Four"];
 const tabs = ref(["One"]);
 
 async function reveal() {
@@ -32,37 +34,78 @@ async function reveal() {
 </script>
 
 <template>
-  <View class="gap-2 p-4">
-    <Card>
-      <Text>Body</Text>
-      <template #footer><Probe /></template>
-    </Card>
-    <Card />
-    <Text>Made: {{ made }}</Text>
+  <View class="gap-4 p-4">
+    <View class="gap-1">
+      <Text class="text-2xl font-semibold">nsh-vue features</Text>
+      <Text class="text-sm text-muted-foreground">Each card is one Vue feature running on NSH's native views. Press the buttons to see it work.</Text>
+    </View>
 
-    <Text v-show="shown">Peekaboo</Text>
-    <View v-show="shown" class="flex flex-row"><Text>Flexed</Text></View>
-    <Button @press="shown = !shown"><Text>Toggle</Text></Button>
+    <Section title="Slots" caption="A card shows its fallback when the parent passes nothing, and $slots says whether a footer was passed, without making its content.">
+      <View class="flex-row gap-2">
+        <Card class="flex-1">
+          <Text>Body</Text>
+          <template #footer><Probe /></template>
+        </Card>
+        <Card class="flex-1" />
+      </View>
+      <Text class="text-sm text-muted-foreground">Made: {{ made }}</Text>
+    </Section>
 
-    <Button @press="reveal"><Text>Reveal</Text></Button>
-    <Input v-if="open" ref="field" placeholder="Revealed" />
-    <Text>Field: {{ found }}</Text>
+    <Section title="Tabs: provide and inject" caption="NSH's tab list keeps no state. Tabs provides which tab is selected, and each Tab, passed in as slot content, injects it to show itself selected.">
+      <Tabs label="Sections">
+        <Tab v-for="t in tabs" :key="t" :title="t" />
+      </Tabs>
+      <Tab title="Lone" />
+      <Button v-if="tabs.length < names.length" class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="tabs.push(names[tabs.length])"><Text>Add tab</Text></Button>
+    </Section>
 
-    <Tabs>
-      <Tab v-for="t in tabs" :key="t" :title="t" />
-    </Tabs>
-    <Tab title="Lone" />
-    <Button @press="tabs.push('Two')"><Text>Add tab</Text></Button>
+    <Section title="v-show, template refs and nextTick" caption="v-show hides without remaking. After nextTick, the element a v-if just made has its ref.">
+      <Text v-show="shown">Peekaboo</Text>
+      <View v-show="shown" class="flex flex-row"><Text>Flexed</Text></View>
+      <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="shown = !shown"><Text>Toggle</Text></Button>
+      <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="reveal"><Text>Reveal</Text></Button>
+      <Input v-if="open" ref="field" placeholder="Revealed" class="rounded-md border border-input px-3 py-2" />
+      <Text>Field: {{ found }}</Text>
+    </Section>
 
-    <Patterns />
-    <Modifiers />
-    <Frozen />
-    <Dynamic />
-    <Attrs />
-    <Teleported />
-    <Moving />
-    <Errors />
-    <Stores />
-    <Routed />
+    <Section title="v-for patterns" caption="Destructured rows with defaults, following the item when it changes.">
+      <Patterns />
+    </Section>
+
+    <Section title="Event modifiers" caption=".once fires once and .shift only with Shift held. Focus the card and press Ctrl+Enter or Esc for the key modifiers.">
+      <Modifiers />
+    </Section>
+
+    <Section title="v-once and v-memo" caption="v-once reads its values once; v-memo reads them again only when its dependencies change.">
+      <Frozen />
+    </Section>
+
+    <Section title="Dynamic components" caption="<component :is> is made again when `is` changes, not when a prop does.">
+      <Dynamic />
+    </Section>
+
+    <Section title="Fallthrough attributes" caption="class, testID and listeners a component does not declare go to its root element.">
+      <Attrs />
+    </Section>
+
+    <Section title="Teleport" caption="Teleport to body shows its children above the page, unclipped; :disabled keeps them in place.">
+      <Teleported />
+    </Section>
+
+    <Section title="Transition and TransitionGroup" caption="NSH's native motions as elements enter and leave. A leaving element stays until its motion ends; list rows slide to their new places.">
+      <Moving />
+    </Section>
+
+    <Section title="Errors" caption="onErrorCaptured catches what a component below throws; returning false stops it there.">
+      <Errors />
+    </Section>
+
+    <Section title="Stores" caption="defineStore and storeToRefs: Pinia's API on nsh-vue's refs. A store outlives the component that used it first.">
+      <Stores />
+    </Section>
+
+    <Section title="Router" caption="vue-router's API on NSH's navigation stack: each navigation is a page with its own route.">
+      <Routed />
+    </Section>
   </View>
 </template>

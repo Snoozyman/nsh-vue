@@ -12,6 +12,6 @@ const presses = ref(0);
   <View class="gap-1">
     <Chip v-show="shown" label="one" testID="chip" class="bg-muted" @press="presses++" />
     <Text>Chip presses: {{ presses }}</Text>
-    <Button @press="shown = !shown"><Text>Toggle chip</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="shown = !shown"><Text>Toggle chip</Text></Button>
   </View>
 </template>
