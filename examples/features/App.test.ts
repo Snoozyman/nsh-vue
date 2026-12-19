@@ -313,3 +313,24 @@ test("a link opened while the app runs pushes its page", async () => {
   await app.back();
   await app.waitFor("At: /");
 });
+
+test("onUpdated runs once per turn the template shows a change, not on the first render", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Count: 0");
+  // Mounting is no update.
+  await new Promise((r) => setTimeout(r, 50));
+  if (!app.shows("Updates: 0")) throw new Error(`after mount: ${app.texts().find((t) => t.startsWith("Updates"))}`);
+  await app.press("Count once");
+  await app.waitFor("Updates: 1");
+  // Two changes in one turn: one update.
+  await app.press("Count twice");
+  await app.waitFor("Count: 3");
+  await app.waitFor("Updates: 2");
+  // A v-if branch that comes is one too.
+  await app.press("Toggle shown");
+  await app.waitFor("Updates: 3");
+  // A change the component does not show is none.
+  await app.press("Count up");
+  await new Promise((r) => setTimeout(r, 50));
+  if (!app.shows("Updates: 3")) throw new Error(`after an unrelated change: ${app.texts().find((t) => t.startsWith("Updates"))}`);
+});

@@ -745,3 +745,26 @@ fn router_tags_and_vue_router_imports_are_nsh_vue_s() {
     assert!(errors.contains("<RouterLink> has no `custom`"), "{errors}");
     assert!(errors.contains("<RouterView> takes no scoped slot"), "{errors}");
 }
+
+#[test]
+fn on_updated_watches_the_template_of_the_component_that_imports_it() {
+    let code = compile(
+        "Counter.vue",
+        "<script setup>\nimport { Text } from 'nsh'\nimport { onUpdated, ref } from 'vue'\nconst n = ref(0)\nonUpdated(() => {})\n</script>\n<template><Text v-if=\"n > 0\" @press=\"n++\">{{ n }}</Text></template>",
+    );
+    for part in [
+        "return __component(__props, () => {\nconst __u = __updates();\n",
+        "when={__updated(__u, (n.value > 0))}",
+        "{__str(__updated(__u, (n.value)))}",
+    ] {
+        assert!(code.contains(part), "{part}\n{code}");
+    }
+    // A handler is no value the template shows.
+    assert!(!code.contains("onPress={() => { __updated"), "{code}");
+    // Without onUpdated, the template is as it was.
+    let plain = compile(
+        "Plain.vue",
+        "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'vue'\nconst n = ref(0)\n</script>\n<template><Text>{{ n }}</Text></template>",
+    );
+    assert!(!plain.contains("__updated") && !plain.contains("__updates"), "{plain}");
+}

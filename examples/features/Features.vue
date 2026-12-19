@@ -11,13 +11,14 @@ import Dynamic from "./Dynamic.vue";
 import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
+import Updated from "./Updated.vue";
 import Section from "./Section.vue";
 import Errors from "./Errors.vue";
 import Stores from "./Stores.vue";
 import Routed from "./Routed.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
-import { made } from "./probe";
+import { made, updates } from "./probe";
 
 const shown = ref(true);
 const open = ref(false);
@@ -94,6 +95,11 @@ async function reveal() {
 
     <Section title="Transition and TransitionGroup" caption="NSH's native motions as elements enter and leave. A leaving element stays until its motion ends; list rows slide to their new places.">
       <Moving />
+    </Section>
+
+    <Section title="onUpdated" caption="Runs after the component shows a change: once per turn, however many values changed, and not on the first render.">
+      <Updated />
+      <Text class="text-sm text-muted-foreground">Updates: {{ updates }}</Text>
     </Section>
 
     <Section title="Errors" caption="onErrorCaptured catches what a component below throws; returning false stops it there.">

@@ -571,6 +571,63 @@ export function onBeforeUnmount(fn: () => void) {
   cleanup(fn);
 }
 
+/** A component's `onUpdated` hooks, and whether its template has shown a change since they last ran. */
+export interface __Updates {
+  hooks: (() => void)[];
+  /** Its views are made: what its template reads again from now on is an update. */
+  live: boolean;
+  queued: boolean;
+}
+
+/**
+ * Runs `fn` after the component's template shows a change: a value it reads
+ * changed, a `v-if` switched branch, a `v-for` gained or lost a row. NSH
+ * updates each value where it shows, so there is no re-render; the changes
+ * of one turn run `fn` once, a microtask later, when the views show them
+ * (as `nextTick` waits for). Not on the first render: that is `onMounted`.
+ */
+export function onUpdated(fn: () => void) {
+  const updates = frame?.updates;
+  if (!updates) {
+    throw new Error(
+      "nsh-vue: onUpdated() runs in the <script setup> of a .vue file that imports it: nsh-vue watches the template of a component whose script imports onUpdated, so a composable that calls it needs its component to import it too",
+    );
+  }
+  updates.hooks.push(fn);
+}
+
+/** The compiler's start of a component that imports `onUpdated`: where its hooks go. */
+export function __updates(): __Updates {
+  const updates: __Updates = { hooks: [], live: false, queued: false };
+  if (frame) frame.updates = updates;
+  // As `onMounted`'s: after the first render, whose reads are no update.
+  effect(() =>
+    untracked(() => {
+      updates.live = true;
+    }),
+  );
+  cleanup(() => {
+    updates.live = false;
+  });
+  return updates;
+}
+
+/**
+ * A template value of a component that imports `onUpdated`: read again
+ * after the first render, the template shows a change, and its hooks run
+ * once the turn's changes have.
+ */
+export function __updated<T>(updates: __Updates, value: T): T {
+  if (updates.live && !updates.queued && updates.hooks.length > 0) {
+    updates.queued = true;
+    queueMicrotask(() => {
+      updates.queued = false;
+      if (updates.live) for (const hook of updates.hooks) untracked(hook);
+    });
+  }
+  return value;
+}
+
 /**
  * A promise that resolves once the view shows what was just written. NSH
  * applies each write to the views at once, so it is the next microtask:
@@ -601,6 +658,8 @@ interface Frame {
   own: Provides | null;
   /** Its attributes (`$attrs`), when the compiler gave them. */
   attrs?: Record<string, any>;
+  /** Its `onUpdated` hooks, when its script imports `onUpdated`. */
+  updates?: __Updates;
 }
 
 let frame: Frame | null = null;

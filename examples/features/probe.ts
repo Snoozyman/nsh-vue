@@ -6,3 +6,6 @@ export const made = ref(0);
 /** How many times a pane of `<component :is>` was set up. */
 export const panes = ref(0);
 export const seen = ref(0);
+
+/** How many times `Updated` ran its `onUpdated` hook. */
+export const updates = ref(0);

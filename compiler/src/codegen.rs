@@ -158,6 +158,8 @@ struct Gen {
     /// The children of `<Transition>`s: where each starts, the row it moves
     /// with (`__t1`), and whether its `v-show` is the transition's.
     moving: Vec<(usize, String, bool)>,
+    /// The script imports `onUpdated`: each template value tells `__u` it was read again.
+    updated: bool,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -273,6 +275,7 @@ pub(crate) fn generate(
         root: Vec::new(),
         reads_attrs: false,
         spreads_attrs: false,
+        updated: setup.uses_updated,
     };
     let units = g.units(&nodes);
     // The element the parent's attributes fall through to, as in Vue: the
@@ -335,6 +338,9 @@ pub(crate) fn generate(
     // parent that calls the component inside a binding (`{Counter}`) does not
     // make it again when that changes.
     g.helpers.insert("__component");
+    if g.updated {
+        g.helpers.insert("__updates");
+    }
     if g.spreads_attrs || g.reads_attrs || setup.uses_attrs {
         g.helpers.insert("__attrsOf");
     }
@@ -354,6 +360,10 @@ pub(crate) fn generate(
     // calls under what the setup provided (`provide`). (`__setup`, the
     // runtime's older helper, stays for files compiled before.)
     out.push("return __component(__props, () => {\n");
+    if g.updated {
+        // Before the setup's code, whose `onUpdated` hooks go here.
+        out.push("const __u = __updates();\n");
+    }
     if let Some(defaults) = &setup.defaults {
         out.push(&format!("__props = __defaults(__props, {defaults});\n"));
     }
@@ -490,6 +500,17 @@ impl Gen {
                             format!("__memo({memo}, () => (")
                         }
                     };
+                    e.code = format!("{prefix}{}))", e.code);
+                    e.code_start += prefix.len();
+                    for (at, _) in &mut e.shifts {
+                        *at += prefix.len();
+                    }
+                }
+                // A component that imports `onUpdated`: reading the value again
+                // is a change its template shows.
+                if mode == Mode::Value && self.updated {
+                    self.helpers.insert("__updated");
+                    let prefix = "__updated(__u, (";
                     e.code = format!("{prefix}{}))", e.code);
                     e.code_start += prefix.len();
                     for (at, _) in &mut e.shifts {

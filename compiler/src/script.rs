@@ -73,6 +73,8 @@ pub(crate) struct Script {
     pub inherit_attrs: Option<bool>,
     /// It imports `useAttrs`.
     pub uses_attrs: bool,
+    /// It imports `onUpdated`: the template's values tell when it shows a change.
+    pub uses_updated: bool,
 }
 
 /// The keys of an object type as the script declares it: its own, and the
@@ -254,6 +256,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "onErrorCaptured",
     "onMounted",
     "onUnmounted",
+    "onUpdated",
     "provide",
     "reactive",
     "readonly",
@@ -279,7 +282,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
 fn missing_hint(name: &str) -> &'static str {
     match name {
         "h" | "defineComponent" | "createApp" => {
-            ": write the component as a .vue file, and mount the app in App.tsx"
+            ": write the component as a .vue file, and the app as App.vue"
         }
         _ => "",
     }
@@ -455,6 +458,9 @@ impl Reader<'_> {
                         }
                         if name == "useAttrs" {
                             self.script.uses_attrs = true;
+                        }
+                        if name == "onUpdated" {
+                            self.script.uses_updated = true;
                         }
                         if REF_FUNCTIONS.contains(&imported.name.as_str()) {
                             self.ref_functions.insert(local.clone());
@@ -1007,16 +1013,16 @@ mod tests {
     #[test]
     fn what_nsh_vue_does_not_have_is_an_error() {
         let errors =
-            read_setup("\nimport { ref, onUpdated, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
+            read_setup("\nimport { ref, onActivated, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
                 .unwrap_err();
         let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert!(
-            messages.contains(&"`onUpdated` is Vue's, and nsh-vue does not have it"),
+            messages.contains(&"`onActivated` is Vue's, and nsh-vue does not have it"),
             "{messages:?}"
         );
         assert!(
             messages.contains(
-                &"`h` is Vue's, and nsh-vue does not have it: write the component as a .vue file, and mount the app in App.tsx"
+                &"`h` is Vue's, and nsh-vue does not have it: write the component as a .vue file, and the app as App.vue"
             ),
             "{messages:?}"
         );

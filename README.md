@@ -281,6 +281,7 @@ Exported by `nsh-vue`:
 - `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
 - `watchEffect` (returns a stop function)
 - `onMounted`, `onUnmounted`, `onBeforeUnmount`
+- `onUpdated` runs after the component shows a change: a value its template reads changed, a `v-if` switched branch, a `v-for` gained or lost a row. NSH updates each value where it shows, so there is no re-render to hook: the changes of one turn run it once, a microtask later, when the views show them (as `nextTick` waits for), and the first render does not (that is `onMounted`). The component's own `<script setup>` imports it, since nsh-vue then watches that template; called from a composable whose component does not import it, it is an error. As in Vue, a hook that writes state its own template reads updates the component again.
 - `onErrorCaptured((err) => ...)`: what a component below throws (its setup, a binding of its template, an effect, a listener) goes to the hooks above it, nearest first; one that returns `false` stops it, and what failed is gone, so Vue's usual boundary component works (`<slot v-if="!error" />` with a `v-else` message). An error no hook stops goes on to the app. As in Vue, a component's own errors go to the components above it, not to its own hook, and the hook's `instance` is `null`. Each component below a hook runs in an NSH `ErrorBoundary`; the others pay nothing.
 - `nextTick` (a promise, or `nextTick(fn)`): NSH applies each write to the views at once, so after `open.value = true; await nextTick()` the `v-if` branch is made and its refs are set
 - `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`
@@ -348,7 +349,7 @@ Where it differs from vue-router:
 
 ## Not supported
 
-- `onUpdated`, the Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
+- The Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
 - `<KeepAlive>`, `<Suspense>`, `<Transition>` and `<TransitionGroup>` with CSS classes, `<TransitionGroup tag>`, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
