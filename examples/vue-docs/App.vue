@@ -13,6 +13,7 @@ import FormBindings from "./form-bindings/App.vue";
 import Grid from "./grid/App.vue";
 import HandlingInput from "./handling-input/App.vue";
 import HelloWorld from "./hello-world/App.vue";
+import ListTransition from "./list-transition/App.vue";
 import SimpleComponent from "./simple-component/App.vue";
 import TemperatureConverter from "./temperature-converter/App.vue";
 import Timer from "./timer/App.vue";
@@ -28,6 +29,7 @@ const examples = [
   { name: "Simple Component", App: SimpleComponent },
   { name: "Tree View", App: Tree },
   { name: "Grid", App: Grid },
+  { name: "List with Transitions", App: ListTransition },
   { name: "Counter", App: Counter },
   { name: "Temperature Converter", App: TemperatureConverter },
   { name: "Flight Booker", App: FlightBooker },

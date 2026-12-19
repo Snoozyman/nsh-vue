@@ -1,6 +1,6 @@
 # Vue's examples on NSH
 
-14 of the 20 examples on [vuejs.org/examples](https://vuejs.org/examples/), each a folder, run on NSH with nsh-vue. `examples.test.tsx` drives each one as a user would and checks what the Vue version shows.
+15 of the 20 examples on [vuejs.org/examples](https://vuejs.org/examples/), each a folder, run on NSH with nsh-vue. `examples.test.tsx` drives each one as a user would and checks what the Vue version shows.
 
 ```sh
 nsh-vue dev    # every example in one window: pick one in the list
@@ -16,7 +16,8 @@ The scripts are Vue's, unchanged apart from DOM event reads (`e.target.value` is
 - The tree's double click has no NSH equivalent; `v-show` joins the `v-if`.
 - The cells' `<input>` focuses with `auto-focus` and saves on submit.
 - `cells/store.js` imports from `"vue"`, which `nsh.json` aliases to `nsh-vue`.
+- The list transition's CSS classes are NSH motions with the same curve and duration, its `.fade-move` a layout animation, and lodash's `shuffle` a local one. A leaving row keeps its place until it has left.
 
-Not ported: `svg` and `circle-drawer` (SVG), `markdown` (`v-html`), `modal` and `list-transition` (`<Transition>`, `<Teleport>`), and `fetching-data` (network).
+Not ported: `svg` and `circle-drawer` (SVG), `markdown` (`v-html`), `modal` (not yet), and `fetching-data` (network).
 
 The examples are from [vuejs/docs](https://github.com/vuejs/docs) (`src/examples`), © Yuxi (Evan) You and Vue documentation contributors, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), and changed as described above.

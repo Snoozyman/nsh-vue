@@ -97,6 +97,21 @@ test("crud", async () => {
   await app.waitFor("Mustermann, Max");
 });
 
+test("list-transition", async () => {
+  const app = await example("list-transition");
+  const rows = () => app.texts().filter((t) => /^\d+$/.test(t));
+  await app.waitFor("text:5");
+  // A removed row leaves once its motion has played.
+  await app.press("remove 3");
+  await app.waitUntil(() => rows().join() === "1,2,4,5");
+  await app.press("insert at random index");
+  await app.waitUntil(() => rows().length === 5 && rows().includes("6"));
+  // Reset takes the new row out again; a shuffle keeps every row.
+  await app.press("reset");
+  await app.waitUntil(() => rows().join() === "1,2,3,4,5");
+  await app.press("shuffle");
+  await app.waitUntil(() => [...rows()].sort().join() === "1,2,3,4,5");
+});
 
 test("simple-component", async () => {
   const app = await example("simple-component");
