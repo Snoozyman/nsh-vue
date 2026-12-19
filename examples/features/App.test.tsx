@@ -232,7 +232,8 @@ test("the router pushes a page per navigation; each page keeps its own route and
 });
 
 test("<RouterLink> takes a route's name; a redirect goes where it says; no other route, the catch-all", async () => {
-  const app = await open("./App.tsx", tall);
+  // Headless tests open as a phone (`"ios"`) since nsh 0.10; the header is the desktops' and the web's.
+  const app = await open("./App.tsx", { ...tall, platform: "linux" });
   await app.press("About us");
   // A page whose root is a NavPage: its header (the desktops, the web) and its content.
   await app.waitFor("About page");
