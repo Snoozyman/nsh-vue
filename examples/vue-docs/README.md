@@ -3,9 +3,11 @@
 14 of the 20 examples on [vuejs.org/examples](https://vuejs.org/examples/), each a folder, run on NSH with nsh-vue. `examples.test.tsx` drives each one as a user would and checks what the Vue version shows.
 
 ```sh
-cargo run --manifest-path ../../compiler/Cargo.toml -- build
-nsh test
+nsh-vue dev    # every example in one window: pick one in the list
+nsh-vue test
 ```
+
+`App.vue` lists the examples and shows the one picked; nsh-vue compiles it to the entry, `App.tsx`. The tests open each example alone through nsh-vue's `.nsh-vue/mount.tsx`, by its component's name (`counter/App.vue` is `CounterApp`).
 
 The scripts are Vue's, unchanged apart from DOM event reads (`e.target.value` is `e.value`). The templates swap browser tags for NSH's (`<div>` → `<View>`, `<button @click>` → `<Button @press>`, `<select>` → `<Select :items>`). Every other change is marked `PORT:` where it is made:
 

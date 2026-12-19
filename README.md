@@ -53,7 +53,7 @@ import Todos from "./Todos.vue";
 - It goes beside `App.vue` even with an `outDir`, since NSH starts there, and its imports of `.vue` files point into the `outDir`. List `/App.tsx` in `.gitignore` if the compiled files are not committed.
 - It is the app, not a component. It takes no fallthrough attributes, and it is left out of `#components` and `.nsh-vue/mount.tsx`, since importing it would mount the app again.
 - `App.vue` is the entry only when nothing else is: with a hand-written `App.tsx` (nsh-vue never replaces one), or with an `"entry"` in `nsh.json`, it is an ordinary component. Beside a hand-written `App.tsx`, rename one of them.
-- `examples/todos` and `examples/features` start from `App.vue`; `examples/vue-docs` keeps a hand-written `App.tsx`.
+- All three examples (`examples/todos`, `examples/features` and `examples/vue-docs`) start from `App.vue`.
 
 Try the example:
 

@@ -1,2 +1,4 @@
 # Compiled from the .vue files by nsh-vue (`nsh-vue compile`, or any `nsh-vue <nsh command>`).
 */*.tsx
+# The app's entry, compiled from App.vue by nsh-vue.
+/App.tsx

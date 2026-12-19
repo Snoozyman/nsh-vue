@@ -1,12 +1,18 @@
 import { open, test } from "nsh/test";
 
+/** One example alone: its `App.vue`, named after its folder (`counter/App.vue` is `CounterApp`). */
+function example(folder: string) {
+  const name = folder.replace(/(^|-)(\w)/g, (_, __, c: string) => c.toUpperCase()) + "App";
+  return open("./.nsh-vue/mount.tsx", { host: { params: { component: name } } });
+}
+
 test("hello-world", async () => {
-  const app = await open("./hello-world.tsx");
+  const app = await example("hello-world");
   await app.waitFor("Hello World!");
 });
 
 test("handling-input", async () => {
-  const app = await open("./handling-input.tsx");
+  const app = await example("handling-input");
   await app.press("Reverse Message");
   await app.waitFor("!dlroW olleH");
   await app.press('Append "!"');
@@ -14,14 +20,14 @@ test("handling-input", async () => {
 });
 
 test("attribute-bindings", async () => {
-  const app = await open("./attribute-bindings.tsx");
+  const app = await example("attribute-bindings");
   await app.waitFor("This should be red... but click me to toggle it.");
   await app.press("This should be red... but click me to toggle it.");
   await app.press("This should be green, and should toggle between green and blue on click.");
 });
 
 test("conditionals-and-loops", async () => {
-  const app = await open("./conditionals-and-loops.tsx");
+  const app = await example("conditionals-and-loops");
   await app.waitFor("3");
   await app.press("Push Number");
   await app.waitFor("4");
@@ -35,7 +41,7 @@ test("conditionals-and-loops", async () => {
 });
 
 test("counter", async () => {
-  const app = await open("./counter.tsx");
+  const app = await example("counter");
   await app.waitFor("0");
   await app.press("Count");
   await app.press("Count");
@@ -43,7 +49,7 @@ test("counter", async () => {
 });
 
 test("form-bindings", async () => {
-  const app = await open("./form-bindings.tsx");
+  const app = await example("form-bindings");
   await app.waitFor("Edit me");
   await app.type("text:Edit me", "!");
   await app.waitFor("Edit me!");
@@ -59,20 +65,20 @@ test("form-bindings", async () => {
 });
 
 test("temperature-converter", async () => {
-  const app = await open("./temperature-converter.tsx");
+  const app = await example("temperature-converter");
   await app.waitFor("Celsius =");
   await app.type("text:0", "5");
   await app.waitUntil(() => app.value("text:41") === "41");
 });
 
 test("flight-booker", async () => {
-  const app = await open("./flight-booker.tsx");
+  const app = await example("flight-booker");
   await app.waitFor("Book");
   if (!app.enabled("Book")) throw new Error("Book is disabled for a one-way flight");
 });
 
 test("timer", async () => {
-  const app = await open("./timer.tsx");
+  const app = await example("timer");
   await app.waitFor("15.0s");
   await app.wait(1000);
   await app.waitUntil(() => app.texts().some((t) => /^[1-9]\.\ds$/.test(t)));
@@ -80,7 +86,7 @@ test("timer", async () => {
 });
 
 test("crud", async () => {
-  const app = await open("./crud.tsx");
+  const app = await example("crud");
   await app.waitFor("Mustermann, Max");
   await app.type("text:Name", "John");
   await app.type("text:Surname", "Doe");
@@ -91,14 +97,15 @@ test("crud", async () => {
   await app.waitFor("Mustermann, Max");
 });
 
+
 test("simple-component", async () => {
-  const app = await open("./simple-component.tsx");
+  const app = await example("simple-component");
   await app.waitFor("Vegetables");
   await app.waitFor("Whatever else humans are supposed to eat");
 });
 
 test("tree", async () => {
-  const app = await open("./tree.tsx");
+  const app = await example("tree");
   await app.waitFor("My Tree [+]");
   await app.press("My Tree [+]");
   await app.waitFor("My Tree [-]");
@@ -108,7 +115,7 @@ test("tree", async () => {
 });
 
 test("grid", async () => {
-  const app = await open("./grid.tsx");
+  const app = await example("grid");
   await app.waitFor("Chuck Norris");
   await app.waitFor("Infinity");
   await app.type("text:Search", "jet");
@@ -121,7 +128,16 @@ test("grid", async () => {
 });
 
 test("cells", async () => {
-  const app = await open("./cells.tsx");
+  const app = await example("cells");
   await app.waitFor("A");
   await app.waitFor("19");
+});
+
+test("the app lists every example and shows the one picked", async () => {
+  const app = await open("./App.tsx", { platform: "linux" });
+  await app.waitFor("Hello World!");
+  await app.press("Counter");
+  await app.waitUntil(() => !app.shows("Hello World!"));
+  await app.press("text:Count");
+  await app.waitFor("1");
 });
