@@ -665,8 +665,44 @@ fn transition_takes_over_its_childs_condition() {
         ("<Transition><Text>A</Text><Text>B</Text></Transition>", "<Transition> moves one element"),
         ("<Transition><template v-if=\"open\"><Text>A</Text></template></Transition>", "a <template> makes no element to move"),
         ("<Transition><Text :key=\"n\">A</Text></Transition>", "a `:key` change under <Transition> is not supported"),
-        ("<Transition><Text v-for=\"i in 3\">A</Text></Transition>", "<TransitionGroup>, which nsh-vue does not have"),
-        ("<TransitionGroup><Text v-for=\"i in 3\">A</Text></TransitionGroup>", "<TransitionGroup> is not supported by nsh-vue"),
+        ("<Transition><Text v-for=\"i in 3\">A</Text></Transition>", "v-for under <Transition> moves each row: use <TransitionGroup>"),
+    ] {
+        let errors = refuse(&format!("{script}<template>{template}</template>"));
+        assert!(errors.contains(error), "{template}\n{errors}");
+    }
+}
+
+#[test]
+fn transition_group_moves_the_rows_of_its_v_for() {
+    let script = "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'vue'\nconst items = ref([{ id: 1, name: 'a' }])\nconst n = ref(0)\n</script>\n";
+    let code = compile(
+        "List.vue",
+        &format!("{script}<template>\n  <TransitionGroup enter=\"fadeInUp\" move=\"spring\" @after-leave=\"n++\">\n    <Text v-for=\"(item, i) in items\" :key=\"item.id\" class=\"p-1\">{{{{ i }}}} {{{{ item.name }}}}</Text>\n  </TransitionGroup>\n</template>"),
+    );
+    for part in [
+        "<__TransitionGroup enter=\"fadeInUp\" move=\"spring\" onAfterLeave=",
+        " of={__list(items.value)} key={(item) => item.id}>{(item, i, __g1) => (",
+        "style={[__g1.style]}",
+        ")}</__TransitionGroup>",
+    ] {
+        assert!(code.contains(part), "{part}\n{code}");
+    }
+    assert!(!code.contains("<Each"), "{code}");
+    // A pattern, no index.
+    let pattern = compile(
+        "Names.vue",
+        &format!("{script}<template><TransitionGroup><Text v-for=\"{{ id, name }} in items\" :key=\"id\">{{{{ name }}}}</Text></TransitionGroup></template>"),
+    );
+    assert!(pattern.contains("{(__item2, __i3, __g1) => ("), "{pattern}");
+
+    for (template, error) in [
+        ("<TransitionGroup><Text>A</Text></TransitionGroup>", "<TransitionGroup> moves the rows of one `v-for`"),
+        ("<TransitionGroup><Text v-for=\"i in 3\">A</Text></TransitionGroup>", "needs a `:key`"),
+        ("<TransitionGroup><template v-for=\"i in 3\" :key=\"i\"><Text>A</Text></template></TransitionGroup>", "makes no one element to move per row"),
+        ("<TransitionGroup tag=\"View\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<TransitionGroup> makes no element of its own in nsh-vue"),
+        ("<TransitionGroup name=\"list\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "not CSS classes"),
+        ("<TransitionGroup move=\"bounce\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "`move` is a layout animation"),
+        ("<TransitionGroup @enter=\"n++\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<TransitionGroup> has no `enter` event"),
     ] {
         let errors = refuse(&format!("{script}<template>{template}</template>"));
         assert!(errors.contains(error), "{template}\n{errors}");

@@ -163,6 +163,52 @@ test("<Transition> hides a v-show child once it has left", async () => {
   if (!app.layout("id:peek") || app.layout("id:peek")!.hidden) throw new Error("the peek did not come back");
 });
 
+/** The fruits of `<TransitionGroup>`, in the order they show. */
+function fruits(app: Awaited<ReturnType<typeof held>>): string[] {
+  return app.texts().filter((t) => /^\d+\. /.test(t));
+}
+
+test("<TransitionGroup> keeps a row that leaves, as it was, until its motion ends", async () => {
+  const app = await held();
+  await app.press("Drop first fruit");
+  await app.clock!.runFor(50);
+  const mid = fruits(app).join(", ");
+  if (mid !== "1. Apple, 1. Banana, 2. Cherry") throw new Error(`mid-leave: ${mid}`);
+  await app.clock!.runFor(2000);
+  await app.waitUntil(() => fruits(app).join(", ") === "1. Banana, 2. Cherry" && app.texts().includes("Fruits gone: 1"));
+});
+
+test("<TransitionGroup> takes a leaving row back when its key returns, once", async () => {
+  const app = await held();
+  await app.press("Drop first fruit");
+  await app.clock!.runFor(50);
+  await app.press("Bring a fruit back");
+  await app.clock!.runFor(2000);
+  const after = fruits(app).join(", ");
+  if (after !== "1. Banana, 2. Cherry, 3. Apple") throw new Error(`after: ${after}`);
+  if (!app.texts().includes("Fruits gone: 0")) throw new Error("after-leave ran for a row taken back");
+});
+
+test("<TransitionGroup> makes a row anew when its key returns after it has left", async () => {
+  const app = await held();
+  await app.press("Drop first fruit");
+  await app.clock!.runFor(2000);
+  await app.waitUntil(() => app.texts().includes("Fruits gone: 1"));
+  await app.press("Bring a fruit back");
+  await app.clock!.runFor(2000);
+  const after = fruits(app).join(", ");
+  if (after !== "1. Banana, 2. Cherry, 3. Apple") throw new Error(`after: ${after}`);
+});
+
+test("<TransitionGroup> puts its rows in their new order, none leaving", async () => {
+  const app = await held();
+  await app.press("Reverse fruits");
+  await app.clock!.runFor(2000);
+  const after = fruits(app).join(", ");
+  if (after !== "1. Cherry, 2. Banana, 3. Apple") throw new Error(`after: ${after}`);
+  if (!app.texts().includes("Fruits gone: 0")) throw new Error("a reorder made a row leave");
+});
+
 test("onErrorCaptured catches what a component below throws, as Vue's boundary component does", async () => {
   const app = await open("./App.tsx", tall);
   await app.waitFor("Not broken");

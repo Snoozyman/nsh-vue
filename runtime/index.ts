@@ -6,7 +6,7 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, host, type Motion, type MotionName, type MotionSpec, mount, Overlay, type Signal, signal, split, Storage, untracked, UrlScheme } from "nsh";
+import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, host, LayoutAnimation, type LayoutAnimationConfig, type Motion, type MotionName, type MotionSpec, mount, Overlay, reduceMotion, type Signal, signal, split, Storage, untracked, UrlScheme } from "nsh";
 import { createNavStack, Link, NavStack, type NavStackState } from "nsh/base";
 
 // ---------------------------------------------------------------- refs ---
@@ -942,6 +942,165 @@ export function __Transition(props: {
         const motion = createMotion(r.enter ? { enter: enter() } : {});
         r.motion = motion;
         return props.children({ branch: r.branch, style: motion.style, shown: r.shown });
+      }),
+  });
+}
+
+/** What a `<TransitionGroup>` row's element gets: the motion it moves on. */
+export interface __TransitionGroupRow {
+  /** The motion's `{ opacity, transform }`, which the row's own style takes last. */
+  readonly style: Motion["style"];
+}
+
+/** How `<TransitionGroup>`'s rows move to their new places: a preset of `LayoutAnimation`, a config, or `false` (at once). */
+export type __Move = keyof LayoutAnimationConfigs | LayoutAnimationConfig | false;
+type LayoutAnimationConfigs = typeof LayoutAnimation.Presets;
+
+interface GroupRow<T> {
+  key: unknown;
+  item: Signal<T>;
+  index: Signal<number>;
+  leaving: boolean;
+  enter: boolean;
+  motion?: Motion;
+}
+
+/**
+ * `<TransitionGroup>`: a `v-for` whose rows enter with the motion `enter`
+ * (`fadeIn`) and leave with `leave` (`fadeOut`), as `<Transition>`'s child
+ * does. A row that leaves stays where it was, showing its last item, until
+ * its motion ends; if its key comes back meanwhile, it enters again from
+ * there. The other rows slide to their places with a layout animation of the
+ * commit that moves them (`move`, easing in and out; `false` for none), app
+ * wide as `LayoutAnimation.configureNext` is. Reduced motion is honored.
+ */
+export function __TransitionGroup<T>(props: {
+  of: readonly T[];
+  key: (item: T, index: number) => unknown;
+  enter?: MotionName | MotionSpec;
+  leave?: MotionName | MotionSpec;
+  appear?: boolean;
+  move?: __Move;
+  onAfterLeave?: () => void;
+  children: (item: () => T, index: () => number, row: __TransitionGroupRow) => ReturnType<Component>;
+}): ReturnType<Component> {
+  let alive = true;
+  cleanup(() => {
+    alive = false;
+  });
+  const enter = () => props.enter ?? "fadeIn";
+  const leave = () => props.leave ?? "fadeOut";
+  const keysOf = (list: readonly T[]) => {
+    const keys = list.map((item, i) => props.key(item, i));
+    const seen = new Set<unknown>();
+    for (const key of keys) {
+      if (seen.has(key)) throw new Error(`nsh-vue: two rows of a <TransitionGroup> have the key ${JSON.stringify(key)}: each row's :key is its own`);
+      seen.add(key);
+    }
+    return keys;
+  };
+  const make = (key: unknown, item: T, index: number, play: boolean): GroupRow<T> => ({
+    key,
+    item: signal(item),
+    index: signal(index),
+    leaving: false,
+    enter: play,
+  });
+  // Moves, as one layout animation of the commit that makes them: only
+  // `update`, so rows that come and go keep their own motions.
+  const move = () => {
+    const how = untracked(() => props.move);
+    if (how === false || untracked(reduceMotion)) return;
+    const config = how === undefined ? LayoutAnimation.Presets.easeInEaseOut : typeof how === "string" ? LayoutAnimation.Presets[how] : how;
+    if (!config) throw new Error(`nsh-vue: <TransitionGroup>'s move is "easeInEaseOut", "linear", "spring", a LayoutAnimationConfig or false, not ${JSON.stringify(how)}`);
+    LayoutAnimation.configureNext({ duration: config.duration, update: config.update ?? { type: "easeInEaseOut" } });
+  };
+  const afterLeave = () => untracked(() => props.onAfterLeave?.());
+
+  const first = untracked(() => props.of);
+  const appear = !!untracked(() => props.appear);
+  const firstKeys = untracked(() => keysOf(first));
+  const rows = signal<GroupRow<T>[]>(first.map((item, i) => make(firstKeys[i], item, i, appear)));
+
+  const goOut = (row: GroupRow<T>) => {
+    row.leaving = true;
+    if (!row.motion) return done(row);
+    row.motion.play(untracked(leave)).then(({ finished }) => {
+      // A motion played since (the key back) ended this one.
+      if (alive && row.leaving && finished) done(row);
+    });
+  };
+  const done = (row: GroupRow<T>) => {
+    row.leaving = false;
+    move();
+    rows.set(untracked(rows).filter((r) => r !== row));
+    afterLeave();
+  };
+  const comeBack = (row: GroupRow<T>) => {
+    row.leaving = false;
+    row.motion?.play(untracked(enter));
+  };
+
+  function sync(list: readonly T[]) {
+    const keys = untracked(() => keysOf(list));
+    const old = untracked(rows);
+    const byKey = new Map(old.map((r) => [r.key, r]));
+    const wanted = new Set(keys);
+    // Rows that are no longer in the list stay after the row they followed
+    // that still is (before the first, when none did).
+    const after = new Map<unknown, GroupRow<T>[]>();
+    const lead: GroupRow<T>[] = [];
+    const out: GroupRow<T>[] = [];
+    let anchor: unknown = undefined;
+    let anchored = false;
+    for (const r of old) {
+      if (wanted.has(r.key)) {
+        anchor = r.key;
+        anchored = true;
+        continue;
+      }
+      if (!r.leaving) out.push(r);
+      if (anchored) after.set(anchor, [...(after.get(anchor) ?? []), r]);
+      else lead.push(r);
+    }
+    const back: GroupRow<T>[] = [];
+    const next: GroupRow<T>[] = [...lead];
+    keys.forEach((key, i) => {
+      let row = byKey.get(key);
+      if (row) {
+        row.item.set(list[i]);
+        row.index.set(i);
+        if (row.leaving) back.push(row);
+      } else {
+        row = make(key, list[i], i, true);
+      }
+      next.push(row, ...(after.get(key) ?? []));
+    });
+    if (next.length !== old.length || next.some((r, i) => r !== old[i])) {
+      move();
+      rows.set(next);
+    }
+    for (const r of back) comeBack(r);
+    for (const r of out) goOut(r);
+  }
+
+  let started = false;
+  effect(() => {
+    const list = props.of;
+    if (started) sync(list);
+    started = true;
+  });
+
+  return Each({
+    get of() {
+      return rows();
+    },
+    children: (row) =>
+      untracked(() => {
+        const r = row();
+        const motion = createMotion(r.enter ? { enter: enter() } : {});
+        r.motion = motion;
+        return props.children(r.item, r.index, { style: motion.style });
       }),
   });
 }

@@ -7,6 +7,25 @@ const open = ref(true);
 const left = ref(0);
 const pane = ref(0);
 const peek = ref(true);
+
+const fruits = ref([
+  { id: 1, name: "Apple" },
+  { id: 2, name: "Banana" },
+  { id: 3, name: "Cherry" },
+]);
+const gone = ref(0);
+const names = ["Apple", "Banana", "Cherry"];
+function dropFirst() {
+  fruits.value.shift();
+}
+function bringBack() {
+  // Whichever of the three is missing comes back, under its own key.
+  const id = [1, 2, 3].find((i) => !fruits.value.some((f) => f.id === i));
+  if (id) fruits.value.push({ id, name: names[id - 1] });
+}
+function reverse() {
+  fruits.value.reverse();
+}
 </script>
 
 <template>
@@ -25,5 +44,16 @@ const peek = ref(true);
     <Transition appear enter="zoomIn" leave="zoomOut">
       <Text v-show="peek" testID="peek" class="text-sm">Peeking</Text>
     </Transition>
+    <View class="flex-row gap-1">
+      <Button @press="dropFirst"><Text>Drop first fruit</Text></Button>
+      <Button @press="bringBack"><Text>Bring a fruit back</Text></Button>
+      <Button @press="reverse"><Text>Reverse fruits</Text></Button>
+    </View>
+    <View testID="fruits">
+      <TransitionGroup enter="fadeInRight" leave="fadeOutLeft" move="spring" @after-leave="gone++">
+        <Text v-for="(fruit, i) in fruits" :key="fruit.id">{{ i + 1 }}. {{ fruit.name }}</Text>
+      </TransitionGroup>
+    </View>
+    <Text>Fruits gone: {{ gone }}</Text>
   </View>
 </template>

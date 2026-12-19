@@ -682,14 +682,16 @@ impl Gen {
 
     fn element(&mut self, e: &Element, indent: &str) {
         if let Some(attr) = e.directive("for") {
-            return self.each(e, attr, indent);
+            return self.each(e, attr, None, indent);
         }
         self.element_inner(e, false, indent);
     }
 
     /// `v-for`: NSH's `<Each>`, whose row gets accessors of the item and
-    /// its index.
-    fn each(&mut self, e: &Element, attr: &template::Attr, indent: &str) {
+    /// its index. Under a `<TransitionGroup>` (`group`, the name of its row's
+    /// motion) the caller has opened `<__TransitionGroup` and its props; the
+    /// row also gets the motion, whose style the element takes last.
+    fn each(&mut self, e: &Element, attr: &template::Attr, group: Option<&str>, indent: &str) {
         let Some(value) = &attr.value else {
             return self.error(attr.name_offset, "v-for needs `item in items`");
         };
@@ -729,8 +731,12 @@ impl Gen {
             return;
         };
         self.helpers.insert("__list");
-        self.out.mark(e.offset);
-        self.out.push("<Each of={__list(");
+        if group.is_some() {
+            self.out.push(" of={__list(");
+        } else {
+            self.out.mark(e.offset);
+            self.out.push("<Each of={__list(");
+        }
         self.out.expression(&list);
         self.out.push(")}");
         if let Some(key) = e
@@ -754,9 +760,15 @@ impl Gen {
                 self.out.push(&format!(" key={{({alias}) => {key}}}"));
             }
         }
-        let params = match index {
-            Some(index) => format!("{alias}, {index}"),
-            None => alias.to_owned(),
+        let params = match (index, group) {
+            (Some(index), Some(row)) => format!("{alias}, {index}, {row}"),
+            (None, Some(row)) => {
+                // A name of the compiler's, so no binding of the script's is hidden.
+                self.rows += 1;
+                format!("{alias}, __i{}, {row}", self.rows)
+            }
+            (Some(index), None) => format!("{alias}, {index}"),
+            (None, None) => alias.to_owned(),
         };
         self.out.push(&format!(">{{({params}) => ("));
         let before = self.locals.len();
@@ -777,11 +789,15 @@ impl Gen {
         if e.tag == "template" {
             let units = self.units(&e.children);
             self.expression(&units, &inner);
+        } else if let Some(row) = group {
+            self.moving.push((e.offset, row.to_owned(), false));
+            self.element_inner(e, true, &inner);
+            self.moving.pop();
         } else {
             self.element_inner(e, true, &inner);
         }
         self.locals.truncate(before);
-        self.out.push(")}</Each>");
+        self.out.push(if group.is_some() { ")}</__TransitionGroup>" } else { ")}</Each>" });
     }
 
     /// The names a `v-for` pattern binds, each read from `item` (`__item1()`,
@@ -879,13 +895,16 @@ impl Gen {
             "transition" if !self.bindings.contains_key("Transition") => {
                 return self.transition(e, indent);
             }
+            "transition-group" | "transitiongroup" if !self.bindings.contains_key("TransitionGroup") => {
+                return self.transition_group(e, indent);
+            }
             "router-view" | "routerview" if !self.bindings.contains_key("RouterView") => {
                 return self.router_tag(e, "__RouterView", in_for, indent);
             }
             "router-link" | "routerlink" if !self.bindings.contains_key("RouterLink") => {
                 return self.router_tag(e, "__RouterLink", in_for, indent);
             }
-            "transition-group" | "transitiongroup" | "keep-alive" | "keepalive" | "suspense" => {
+            "keep-alive" | "keepalive" | "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
             _ => {}
@@ -893,7 +912,7 @@ impl Gen {
         // The runtime's own tags (`__Dynamic`) keep their name.
         let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition" | "__RouterView" | "__RouterLink") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1362,7 +1381,7 @@ impl Gen {
             } else if lower == "component" {
                 Some("<component :is> under <Transition> is not supported: put the <Transition> in the components it shows".to_owned())
             } else if child.directive("for").is_some() {
-                Some("v-for under <Transition> is a <TransitionGroup>, which nsh-vue does not have".to_owned())
+                Some("v-for under <Transition> moves each row: use <TransitionGroup>".to_owned())
             } else if branches.len() == 1
                 && child.directive("if").is_none()
                 && child.attrs.iter().any(|a| matches!(a.split(), Some(("bind", Some("key"), _))))
@@ -1433,6 +1452,94 @@ impl Gen {
             }
         }
         self.out.push("}</__Transition>");
+    }
+
+    /// `<TransitionGroup>`: the runtime's `__TransitionGroup` around its one
+    /// `v-for` element, whose rows enter and leave with NSH's motions and
+    /// slide to their places with a layout animation.
+    fn transition_group(&mut self, e: &Element, indent: &str) {
+        // Its one child: an element with `v-for` and `:key`.
+        let units = self.units(&e.children);
+        let units: Vec<&Unit> = units
+            .iter()
+            .filter(|u| !matches!(u, Unit::Node(Node::Text { text, .. }) if text.trim().is_empty()))
+            .collect();
+        let (child, attr) = match units.as_slice() {
+            [Unit::Node(Node::Element(child))] if child.directive("for").is_some() => {
+                (child, child.directive("for").expect("matched"))
+            }
+            _ => {
+                return self.error(
+                    e.offset,
+                    "<TransitionGroup> moves the rows of one `v-for`: put one element with `v-for` and `:key` in it",
+                );
+            }
+        };
+        let lower = child.tag.to_ascii_lowercase();
+        if matches!(lower.as_str(), "template" | "slot" | "component") {
+            return self.error(
+                child.offset,
+                format!("a `v-for` <{}> under <TransitionGroup> makes no one element to move per row: put the `v-for` on one element", child.tag),
+            );
+        }
+        if !child.attrs.iter().any(|a| matches!(a.split(), Some(("bind", Some("key"), _)))) {
+            return self.error(
+                attr.name_offset,
+                "the `v-for` of a <TransitionGroup> needs a `:key`: it tells which row came, went or moved",
+            );
+        }
+        self.out.mark(e.offset);
+        self.out.push("<__TransitionGroup");
+        for attr in &e.attrs {
+            match (attr.name.as_str(), attr.split()) {
+                ("enter" | "leave" | "move", _) => {
+                    let value = attr.value.as_deref().unwrap_or_default();
+                    if attr.name == "move" && !matches!(value, "easeInEaseOut" | "linear" | "spring") {
+                        self.error(
+                            attr.value_offset,
+                            "`move` is a layout animation: `easeInEaseOut` (the default), `linear` or `spring`; `:move` a `LayoutAnimationConfig`, or `:move=\"false\"` for none",
+                        );
+                        continue;
+                    }
+                    self.out.push(&format!(" {}={}", attr.name, json(value)));
+                }
+                ("appear", _) => self.out.push(" appear"),
+                ("tag", _) => self.error(
+                    attr.name_offset,
+                    "<TransitionGroup> makes no element of its own in nsh-vue: put it in the element its rows go in, `<View class=\"gap-2\"><TransitionGroup>…</TransitionGroup></View>`",
+                ),
+                ("name" | "move-class", _) => self.error(
+                    attr.name_offset,
+                    "<TransitionGroup> moves with NSH's motions and layout animations, not CSS classes: name them with `enter=\"fadeIn\" leave=\"fadeOut\"` and `move=\"spring\"`",
+                ),
+                (_, Some(("bind", Some(prop @ ("enter" | "leave" | "appear" | "move")), m))) if m.is_empty() => {
+                    if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
+                        self.out.push(&format!(" {prop}={{"));
+                        self.out.expression(&value);
+                        self.out.push("}");
+                    }
+                }
+                (_, Some(("on", Some("after-leave" | "afterLeave"), m))) if m.is_empty() => {
+                    if let Some(handler) = self.attr_expr_at(attr, Mode::Handler) {
+                        self.out.push(" onAfterLeave={");
+                        self.out.expression(&handler);
+                        self.out.push("}");
+                    }
+                }
+                (_, Some(("on", Some(event), _))) => self.error(
+                    attr.name_offset,
+                    format!("<TransitionGroup> has no `{event}` event in nsh-vue: it plays NSH's motions, and tells when a row has left (`@after-leave`)"),
+                ),
+                _ => self.error(
+                    attr.name_offset,
+                    format!("`{}` on <TransitionGroup> is not supported: it takes `enter`, `leave`, `appear`, `move` and `@after-leave`", attr.name),
+                ),
+            }
+        }
+        self.rows += 1;
+        let row = format!("__g{}", self.rows);
+        self.helpers.insert("__TransitionGroup");
+        self.each(child, attr, Some(&row), indent);
     }
 
     /// `<component :is="current">`: the runtime's `__Dynamic`, which makes the
