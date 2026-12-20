@@ -1,0 +1,91 @@
+# Writing components
+
+How Vue's components and templates map to NSH. Back to the [README](../README.md).
+
+## How it maps to NSH
+
+| Vue | NSH |
+|---|---|
+| `ref` | signal |
+| `computed` | `computed` |
+| `v-if`, `v-else-if`, `v-else` | `<If>` |
+| `v-for` | `<Each>` (use a `<List>` with a scoped slot for long lists) |
+| `@press` | `onPress` |
+| `v-model` on `Input` | `value` + `onChange` |
+| `<slot>` | `children` |
+| `v-show` | the `hidden` class |
+| `provide`, `inject` | `context` |
+| `emit("change", x)` | the `onChange` prop of the component |
+| `onUnmounted` | `cleanup` |
+| `onErrorCaptured` | `ErrorBoundary` around each component below |
+| `defineProps` | props, read live as `props.title` |
+| `{{ text }}` | text inside `<Text>` |
+
+## Components
+
+- `defineProps<{ title: string; count?: number }>()` or `defineProps(["title"])`. Read each prop as `props.title`.
+- `withDefaults(defineProps<Props>(), { count: 0 })` gives defaults for props the parent leaves out.
+- `defineEmits<{ change: [value: number] }>()` or `defineEmits(["change"])`. `emit("change", 3)` calls the parent's `@change` listener. The listener prop is `onChange`. `update:modelValue` becomes `onUpdateModelValue`.
+- `defineModel<string>()` (prop `modelValue`) or `defineModel<boolean>("open")`. Writing `model.value = x` notifies the parent's `v-model`. Without a `v-model` from the parent, the component keeps the value itself.
+- Attributes fall through as in Vue. What the parent passes that the component does not declare (as a prop, a slot, a model or an event) goes to its root element: `class` joins the root's classes, `style` its style, and the rest (`testID`, `@press`, any prop) are passed on. A template with several roots, a `v-for` or a `<slot>` at its root takes none. `$attrs` in the template and `useAttrs()` in the script give them, live. `defineOptions({ inheritAttrs: false })` keeps them off the root, to place them with `v-bind="$attrs"`.
+- nsh-vue reads what the component declares from `defineProps`: its type argument (an object type, or an interface or type of the same file, with what it extends), or its array or object. When the type comes from another file it cannot name its keys: only `class` and `style` fall through, and `$attrs` is an error.
+- In `nsh-vue check`, a parent may pass a typed component the props of its root element (a root `<View>`: `testID`, `@press`, …) as attributes.
+- `defineOptions` reads `inheritAttrs`; its other options, and `defineSlots`, are accepted and ignored.
+- `defineExpose`, and a `ref` on a `.vue` component, are errors: nsh-vue gives a parent no handle on a child component. Pass props down and emit events up.
+
+Destructuring the props is an error:
+
+```vue
+<script setup lang="ts">
+const { title } = defineProps<{ title: string }>(); // error
+</script>
+```
+
+Destructuring reads the value once. NSH components run once, so `title` would never update. Read `props.title` where you use it.
+
+## Template
+
+- Refs are unwrapped: write `count`, not `count.value`. Props are reachable by name (`{{ title }}`) or as `props.title`. `$props` is the props object, `$attrs` the attributes and `$emit(...)` emits.
+- `{{ expr }}` and text must be inside `<Text>`. A value shows as Vue shows it: `true` and `false` as words, a list or an object as indented JSON, nothing for `null`.
+- Tags are PascalCase (`<View>`), or kebab or lowercase (`<my-row>`), which become `MyRow`. Multiple root nodes are allowed.
+- `:prop="expr"` binds a live prop. `prop="text"` passes a string. A bare attribute (`disabled`) is `true`. Kebab-case prop names are camelized (`:read-only` becomes `readOnly`). `v-bind="obj"` spreads an object.
+- `class="..."` takes static Tailwind classes. `:class` takes a string, array or object (`{ 'bg-primary': on }`) and merges with the static class.
+- `:style="{ opacity: busy ? 0.5 : 1 }"` is an NSH style object. Numbers are points. A static `style="..."` string is an error.
+- Events: `@press="onPress"` or `v-on:press` becomes `onPress`. Any event name works (`@open-change` becomes `onOpenChange`). Inline statements receive `$event`: `@change="text = $event.value"`, `@press="count++"`. Each handler takes one event object. `@keydown` and `@keyup` on NSH elements are its `onKeyDown` and `onKeyUp`.
+- Event modifiers:
+
+  | Modifier | On NSH |
+  |---|---|
+  | `.once` | The listener runs the first time only, per element (each `v-for` row its own). |
+  | `.enter`, `.tab`, `.delete`, `.esc`, `.space`, `.up`, `.down`, `.left`, `.right`, any key (`.page-down`, `.a`) | On `@key-down` and `@key-up`: the listener runs for that key (`KeyEvent.key`). |
+  | `.ctrl`, `.alt`, `.shift`, `.meta`, `.exact` | The listener runs while those keys are held, read from the event's `modifiers`: key events and a `View`'s `@press`. A control that passes no event (`nsh/base`'s `Button`) never runs it. |
+  | `.stop` | On touch events, `stopPropagation()`. A press already stops at the view pressed, and NSH's other events reach their listener alone; on key events, which reach every listening view around the focused one, it is an error. |
+  | `.prevent` | Nothing: NSH's events have no default action. On key events it is an error: mount a `captureKeys` policy. |
+
+  `.self`, `.capture`, `.passive` and `.middle` are errors. Two listeners of one event (`@key-down.enter` and `@key-down.esc`) both run.
+- `v-if`, `v-else-if` and `v-else` become `<If>`. The branch is built when its truthiness flips and keeps its state while shown.
+- `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. On a `.vue` component, the class falls through to its root element, so it hides that (a component with several roots, or `inheritAttrs: false`, does not take it). On a `<template>` it is an error.
+- `v-for` takes `item in items`, `(item, index) in items`, `item of items` and `n in 5` (1 to 5). Give `:key="item.id"` when items are replaced by new objects. The item can be taken apart as in Vue: `({ id, user: { name }, tags = [] }, i) in users`, `[first, ...others] in rows`. Each name reads its part of the item where it is used, so a row still follows a change to its item; like the item, the names cannot be assigned.
+- `v-model` depends on the element:
+
+  | Element | Binds | Listener |
+  |---|---|---|
+  | `Input`, `Select`, `Slider`, `NumberInput`, `DatePicker`, `Combobox` (from `nsh` or `nsh/*`) | `value` | `onChange` |
+  | `Switch`, `Checkbox`, `Radio` | `checked` | `onChange` |
+  | `Toggle` | `pressed` | `onChange` |
+  | A `.vue` component | `modelValue` | `onUpdateModelValue` |
+
+  A `Checkbox` with a `value` binds as in Vue: `<Checkbox value="Jack" v-model="names">` is checked while the array `names` holds `"Jack"`, and checking it adds it. A `Radio` with a `value` is checked while the model is that value, and picks it.
+
+  `v-model:checked="x"` names the prop explicitly. On a `.vue` component, `v-model:title="t"` binds `title` and `onUpdateTitle`.
+- `<component :is="current" :title="t" />` shows the component `current` holds (a `shallowRef` of an imported component), with the other props and listeners. It is made again when `current` changes, and only then; `null` shows nothing. `is="Row"` (no colon) is the component `Row` in scope.
+- `<Teleport to="body">` shows its children above the page, outside every parent's layout and clipping, through NSH's `Overlay`: a toast, a popover, a full-screen sheet. They stay the component's children for everything else (provide/inject, events, lifetime). `:disabled="x"` keeps them in place. `body` is the only target, because NSH has one layer above the page; for a modal dialog use `Dialog` from `nsh/base`, which also traps focus and closes on Escape.
+- `<Transition enter="fadeInUp" leave="fadeOut">` animates its child in and out with NSH's motions (the names of `motions`, or `:enter` a `MotionSpec` of your own), played natively. Its child is one element with `v-if` or `v-show`, or a `v-if`/`v-else` chain with `mode="out-in"`. A child that leaves stays until its motion ends, and comes back from there if it is wanted again meanwhile. `appear` plays `enter` on the first render too, and `@after-leave` runs once a child has left. The motion moves the element itself (its style takes the motion's opacity and transform last), so the layout around it does not change. Reduced motion is honored: the motions land at once. Around a `.vue` component, the motion moves the component's root element, through its fallthrough `style`; a component with `inheritAttrs: false` or several root elements gives the motion nothing to move. Vue's CSS classes (`name`, `*-class`) and the JavaScript hooks are errors.
+- `<TransitionGroup enter="fadeInRight" leave="fadeOutLeft">` does the same for each row of the one `v-for` in it, which needs a `:key`. A row that leaves stays where it was, showing its last item, until its motion ends, and comes back from there if its key returns meanwhile. `appear` and `@after-leave` (once per row) are `<Transition>`'s. The other rows slide to their new places with a layout animation: `move="spring"` (or `linear`, or the default `easeInEaseOut`), `:move` a `LayoutAnimationConfig`, `:move="false"` for none. That layout animation is NSH's `LayoutAnimation.configureNext`, so other views that change in the same commit move with it. In Vue the leaving row is taken out of the layout at once and the rows below close up while it fades; here they close up once it has left. `<TransitionGroup>` makes no element of its own (`tag` is an error): put it in the `<View>` its rows go in. `name` and `move-class` are errors, as on `<Transition>`.
+- `v-text="expr"` sets the element's text child.
+- `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
+- `ref="input"` with `const input = ref()` in the script gives the element's NSH ref: `input.value?.focus()`.
+- Slots: `<slot />` renders `props.children`. `<slot name="header" />` renders the `header` prop. Content inside `<slot>` is the fallback, shown when the parent passes nothing. On the parent side, children of a component tag are its default slot. `<template #header>...</template>` passes the `header` prop. `<template #default="row">` passes a scoped slot, whose arguments are what NSH passes.
+- A `<slot>` takes `v-if`, `v-else-if`, `v-else` and `v-for` like an element: `<slot v-if="open" name="header" />`. `v-bind="row"` passes an object's props to a scoped slot, with any `:prop` beside it.
+- `$slots.header` (`$slots.default` for the default slot) is a function when the parent passed that slot, else `undefined`, so `<View v-if="$slots.footer"><slot name="footer" /></View>` shows the wrapper only for a footer. Asking does not make the slot's content; calling it (`$slots.footer()`) does. In the script, `useSlots()` gives the same object.
+
