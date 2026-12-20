@@ -362,6 +362,10 @@ fn init(args: &[&str]) -> ExitCode {
             },
             _ if arg.starts_with("--name=") => pass.push(arg),
             "-v" | "--verbose" => pass.push(arg),
+            "-h" | "--help" => {
+                println!("{INIT_USAGE}");
+                return ExitCode::SUCCESS;
+            }
             _ if arg.starts_with("--template") || arg.starts_with("--nsh-source") => {
                 return init_usage(
                     "nsh-vue init makes a TSX app, whose components are .vue files; for a Rust app run `nsh init`",
@@ -403,23 +407,8 @@ fn init(args: &[&str]) -> ExitCode {
         Ok(_) => {}
     }
 
-    let mut add = Command::new(nsh_program());
-    add.arg("add").current_dir(&dir);
-    match &runtime {
-        Some(path) => add.arg("--path").arg(path),
-        None => add.arg(RUNTIME),
-    };
-    match add.status() {
-        Err(e) => return cannot_run(e),
-        Ok(status) if !status.success() => {
-            eprintln!(
-                "the app is made, but the runtime could not be added: run `nsh add {RUNTIME}` in it"
-            );
-            return exit_code(Some(status));
-        }
-        Ok(_) => {}
-    }
-
+    // Before `nsh add`, which can fail (offline): the app is then whole but
+    // for the runtime, and a second `nsh-vue init` would be refused.
     let write = |name: &str, contents: &str| -> bool {
         match std::fs::write(dir.join(name), contents) {
             Ok(()) => true,
@@ -438,16 +427,47 @@ fn init(args: &[&str]) -> ExitCode {
         if !ignore_compiled_app(&dir) {
             return ExitCode::from(1);
         }
+        // The starter test tests the starter app, not one that was there.
+        if !had_test {
+            let _ = std::fs::remove_file(dir.join("App.test.tsx"));
+            if !had("App.test.ts") && !write("App.test.ts", STARTER_TEST) {
+                return ExitCode::from(1);
+            }
+        }
     } else {
         eprintln!(
             "note: kept the App.tsx that was there, which stays the app; App.vue is the app only without one"
         );
     }
-    if !had_test {
-        let _ = std::fs::remove_file(dir.join("App.test.tsx"));
-        if !had("App.test.ts") && !write("App.test.ts", STARTER_TEST) {
-            return ExitCode::from(1);
+
+    // Compiled components out of sight, in `.nsh-vue/`, which ignores
+    // itself in git (App.tsx still goes beside App.vue: NSH starts there).
+    if !had("nsh-vue.json") && !write("nsh-vue.json", "{ \"outDir\": \".nsh-vue/out\" }\n") {
+        return ExitCode::from(1);
+    }
+
+    let mut add = Command::new(nsh_program());
+    add.arg("add").current_dir(&dir);
+    let source = match &runtime {
+        Some(path) => {
+            add.arg("--path").arg(path);
+            format!("--path {}", path.display())
         }
+        None => {
+            add.arg(RUNTIME);
+            RUNTIME.to_string()
+        }
+    };
+    match add.status() {
+        Err(e) => return cannot_run(e),
+        Ok(status) if !status.success() => {
+            eprintln!(
+                "the app is made, but the runtime could not be added: run `nsh add {source}` in {}, then `nsh-vue dev`",
+                dir.display()
+            );
+            return exit_code(Some(status));
+        }
+        Ok(_) => {}
     }
 
     if !Seen::default().compile(&dir) {
@@ -462,8 +482,16 @@ fn init(args: &[&str]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+const INIT_USAGE: &str = "\
+usage: nsh-vue init [dir] [--name <name>] [--runtime <dir>]
+  Creates an app in <dir> (default: here) whose app is App.vue: `nsh init`
+  of a TSX app, the runtime added with `nsh add`, and App.vue and
+  App.test.ts in place of nsh init's App.tsx and App.test.tsx.
+  --name <name>     the app's display name (passed on to `nsh init`)
+  --runtime <dir>   add the nsh-vue checkout at <dir> instead of GitHub's";
+
 fn init_usage(why: &str) -> ExitCode {
-    eprintln!("{why}\nusage: nsh-vue init [dir] [--name <name>] [--runtime <dir>]");
+    eprintln!("{why}\n{INIT_USAGE}");
     ExitCode::from(2)
 }
 

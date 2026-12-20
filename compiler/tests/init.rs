@@ -65,6 +65,28 @@ fn init_makes_an_app_of_vue_files_that_checks_and_tests() {
     let manifest = std::fs::read_to_string(app.join("nsh.json")).unwrap();
     assert!(manifest.contains("\"nsh-vue\""), "the runtime is a dependency: {manifest}");
 
+    // Components compile into .nsh-vue/out, out of sight and out of git.
+    let config = std::fs::read_to_string(app.join("nsh-vue.json")).unwrap();
+    assert!(config.contains("\".nsh-vue/out\""));
+    std::fs::write(
+        app.join("Counter.vue"),
+        "<script setup lang=\"ts\">\nimport { Text } from \"nsh\";\n</script>\n\n<template>\n  <Text>Counter</Text>\n</template>\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("App.vue"),
+        vue.replace(
+            "import { ref } from \"vue\";",
+            "import { ref } from \"vue\";\nimport Counter from \"./Counter.vue\";",
+        )
+        .replace("</View>\n</template>", "  <Counter />\n  </View>\n</template>"),
+    )
+    .unwrap();
+    assert!(run(&app, &["compile"]).status.success());
+    assert!(app.join(".nsh-vue/out/Counter.tsx").is_file());
+    assert!(!app.join("Counter.tsx").exists());
+    let vue = std::fs::read_to_string(app.join("App.vue")).unwrap();
+
     let tested = run(&app, &["test"]);
     assert!(tested.status.success());
     let report = String::from_utf8_lossy(&tested.stdout).into_owned()
@@ -95,6 +117,34 @@ fn init_keeps_a_hand_written_app() {
     assert_eq!(std::fs::read_to_string(app.join("App.tsx")).unwrap(), mine);
     assert!(!app.join("App.vue").exists());
     assert!(String::from_utf8_lossy(&made.stderr).contains("kept the App.tsx"));
+    // nsh init's test is left for the app that was there: the starter's
+    // would press the starter's button.
+    assert!(!app.join("App.test.ts").exists());
+}
+
+#[test]
+fn init_whose_runtime_cannot_be_added_still_makes_the_vue_app() {
+    if !nsh_present() {
+        eprintln!("skipped: no nsh to run");
+        return;
+    }
+    let parent = fresh("init-no-runtime");
+    std::fs::create_dir(parent.join("empty")).unwrap();
+    let made = run(&parent, &["init", "app", "--runtime", "empty"]);
+    assert_eq!(made.status.code(), Some(1));
+    let app = parent.join("app");
+    assert!(app.join("App.vue").is_file());
+    assert!(app.join("App.test.ts").is_file());
+    assert!(!app.join("App.tsx").exists());
+    assert!(!app.join("App.test.tsx").exists());
+    assert!(String::from_utf8_lossy(&made.stderr).contains("run `nsh add --path"));
+}
+
+#[test]
+fn init_help_is_its_usage() {
+    let help = run(Path::new(env!("CARGO_TARGET_TMPDIR")), &["init", "--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--runtime <dir>"));
 }
 
 #[test]

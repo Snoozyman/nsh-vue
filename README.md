@@ -21,7 +21,7 @@ cd my-app && nsh-vue dev
 ```
 
 - It runs `nsh init` for a TSX app (`--name` passes on to it), then `nsh add github:Snoozyman/nsh-vue`. `--runtime <dir>` adds a checkout of nsh-vue by path instead.
-- `nsh init`'s `App.tsx` and `App.test.tsx` give way to `App.vue`, the same counter, and `App.test.ts`; `/App.tsx`, now compiled, goes in `.gitignore`. A hand-written `App.tsx` that was in the folder before is kept and stays the app.
+- `nsh init`'s `App.tsx` and `App.test.tsx` give way to `App.vue`, the same counter, and `App.test.ts`; `/App.tsx`, now compiled, goes in `.gitignore`. It writes `nsh-vue.json` with `"outDir": ".nsh-vue/out"`, so the other compiled files stay out of the app's folders and out of git ([below](#compiled-files-in-a-folder-of-their-own)). A hand-written `App.tsx` that was in the folder before is kept and stays the app.
 - A folder that is an app already (`nsh.json`) is refused: add the runtime to it with `nsh add` instead.
 
 ## Use
