@@ -1270,3 +1270,19 @@ fn nsh_base_s_headless_controls_get_a_look_for_the_parts_given_none() {
     );
     assert!(!own.contains("trackClass"), "{own}");
 }
+
+#[test]
+fn a_key_outside_v_for_makes_the_element_again() {
+    let code = compile(
+        "Keyed.vue",
+        "<script setup lang=\"ts\">\nimport { Text, View } from 'nsh'\nimport { ref } from 'vue'\nconst n = ref(0)\nconst open = ref(true)\n</script>\n<template>\n  <View>\n    <Text :key=\"n\">A</Text>\n    <Text v-if=\"open\" :key=\"`r${n}`\">B</Text>\n  </View>\n</template>",
+    );
+    assert!(
+        code.contains("<Each of={[n.value]} key={(__k1) => __k1}>{() => (<Text>A</Text>)}</Each>"),
+        "{code}"
+    );
+    assert!(
+        code.contains("<If when={open.value}><Each of={[`r${n.value}`]} key={(__k2) => __k2}>{() => (<Text>B</Text>)}</Each></If>"),
+        "{code}"
+    );
+}

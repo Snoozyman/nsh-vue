@@ -480,3 +480,16 @@ test("Suspense around content with no async setup resolves at once, without pend
   await app.waitFor("Sync suspense: resolve");
   if (app.shows("Never shown")) throw new Error("the fallback showed");
 });
+
+test(":key outside v-for makes the element again when it changes", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Run 0: 0 taps");
+  await app.press("Tap ticker");
+  await app.press("Tap ticker");
+  await app.waitFor("Run 0: 2 taps");
+  await app.press("Change label");
+  await app.waitFor("Restarts: 0, label 1");
+  await app.press("Restart");
+  await app.waitFor("Run 1: 0 taps");
+  await app.waitFor("Restarts: 1, label 1");
+});

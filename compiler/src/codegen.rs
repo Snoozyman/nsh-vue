@@ -747,7 +747,31 @@ impl Gen {
         if let Some(attr) = e.directive("for") {
             return self.each(e, attr, None, indent);
         }
+        if let Some(key) = e
+            .attrs
+            .iter()
+            .find(|a| a.name == ":key" || a.name == "v-bind:key")
+        {
+            return self.keyed(e, key, indent);
+        }
         self.element_inner(e, false, indent);
+    }
+
+    /// `:key` outside a `v-for`: the element is made again when the key
+    /// changes, as Vue replaces it. It is the one row of an `<Each>` over
+    /// `[key]`, so a new key is a new row.
+    fn keyed(&mut self, e: &Element, key: &template::Attr, indent: &str) {
+        let Some(value) = self.attr_expr(key, Mode::Value) else {
+            return;
+        };
+        self.rows += 1;
+        let k = format!("__k{}", self.rows);
+        self.out.mark(e.offset);
+        self.out.push(&format!(
+            "<Each of={{[{value}]}} key={{({k}) => {k}}}>{{() => ("
+        ));
+        self.element_inner(e, true, &format!("{indent}  "));
+        self.out.push(")}</Each>");
     }
 
     /// `v-for`: NSH's `<Each>`, whose row gets accessors of the item and
