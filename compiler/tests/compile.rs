@@ -74,7 +74,7 @@ fn models_and_events() {
         "value={name.value} onChange={($event) => { name.value = $event.value.trim()\n}}"
     ));
     assert!(code.contains(
-        "<Switch checked={loud.value} onChange={($event) => { loud.value = $event.checked\n}} />"
+        "checked:translate-x-4\"} checked={loud.value} onChange={($event) => { loud.value = $event.checked\n}} class=\"flex-row items-center gap-2\" />"
     ));
     // A .vue component: Vue's `modelValue` and `onUpdate…`.
     assert!(code.contains(
@@ -213,7 +213,7 @@ fn checkbox_and_radio_values_bind_as_in_vue() {
         "<script setup lang=\"ts\">\nimport { Checkbox, Radio } from 'nsh/base'\nimport { ref } from 'vue'\nconst names = ref<string[]>([])\nconst picked = ref('')\n</script>\n<template>\n  <Checkbox value=\"Jack\" v-model=\"names\" />\n  <Radio value=\"One\" v-model=\"picked\" />\n</template>",
     );
     assert!(
-        code.contains("<Checkbox checked={names.value.includes(\"Jack\")}"),
+        code.contains("indicatorClass={\"size-4 rounded-sm border border-primary checked:bg-primary\"} checked={names.value.includes(\"Jack\")}"),
         "{code}"
     );
     assert!(
@@ -982,4 +982,26 @@ fn a_type_import_names_no_tag() {
         "<script setup lang=\"ts\">\nimport { shallowRef } from \"vue\"\nimport type { Component } from \"nsh\"\nimport { type Ref } from \"vue\"\nimport Row from \"./Row.vue\"\nconst current = shallowRef<Component>(Row)\nconst r: Ref<number> | null = null\n</script>\n<template><component :is=\"current\" /></template>\n",
     );
     assert!(code.contains("<__Dynamic is={current.value} __named={{ Row, Typed }} {...__attrs}"), "{code}");
+}
+
+#[test]
+fn nsh_base_s_headless_controls_get_a_look_for_the_parts_given_none() {
+    let code = compile(
+        "Form.vue",
+        "<script setup>\nimport { Text } from \"nsh\"\nimport { Checkbox, Progress, Slider } from \"nsh/base\"\nconst o = {}\n</script>\n<template><Slider :value=\"1\" thumb-class=\"size-6\" v-bind=\"o\" /><Progress :value=\"2\" :indicatorClass=\"'h-full'\" /><Checkbox class=\"mt-2\"><Text>a</Text></Checkbox></template>\n",
+    );
+    // Before the element's own props: a `v-bind` object replaces a default.
+    assert!(code.contains("<Slider trackClass={\"h-6 justify-center\"} indicatorClass={\"h-1.5 rounded-full bg-muted\"} rangeClass={\"rounded-full bg-primary\"} value={1}"), "{code}");
+    assert!(!code.contains("size-4 rounded-full border"), "{code}");
+    let spread = code.find("{...o}").unwrap();
+    assert!(code.find("trackClass").unwrap() < spread, "{code}");
+    assert!(code.contains("<Progress trackClass={\"h-2 overflow-hidden rounded-full bg-muted\"} value={2} indicatorClass={'h-full'}"), "{code}");
+    // A class of its own: no layout default.
+    assert!(!code.contains("flex-row items-center gap-2"), "{code}");
+    assert!(code.contains("indicatorClass={\"size-4 rounded-sm border border-primary checked:bg-primary\"}"), "{code}");
+    let own = compile(
+        "Page.vue",
+        "<script setup>\nimport Slider from \"./Slider.vue\"\n</script>\n<template><Slider /></template>\n",
+    );
+    assert!(!own.contains("trackClass"), "{own}");
 }

@@ -922,6 +922,26 @@ impl Gen {
     fn element_body(&mut self, e: &Element, in_for: bool, indent: &str) {
         // `<View id="modals">`: NSH's views have no id, so it names a target
         // for `<Teleport to="#modals">`, whose children show at its end.
+        // nsh/base's controls draw nothing without their parts' classes; a
+        // browser's range input or progress bar has a look. Each part the
+        // element gives no class takes a default, before the element's own
+        // props, so a `v-bind` object replaces it too.
+        if let Some(parts) = default_parts(&e.tag)
+            && self.imports.get(&e.tag).is_some_and(|m| m == "nsh/base")
+        {
+            let missing: Vec<&(&str, &str)> = parts.iter().filter(|(part, _)| !gives_prop(e, part)).collect();
+            if !missing.is_empty() {
+                let mut element = e.clone();
+                let defaults = missing.into_iter().map(|(part, class)| template::Attr {
+                    name: (*part).to_owned(),
+                    name_offset: e.offset,
+                    value: Some((*class).to_owned()),
+                    value_offset: e.offset,
+                });
+                element.attrs.splice(0..0, defaults);
+                return self.element_body(&element, in_for, indent);
+            }
+        }
         let nsh_view = matches!(e.tag.as_str(), "View" | "ScrollView")
             && self.imports.get(&e.tag).is_some_and(|m| m == "nsh");
         if nsh_view && let Some(bound) = e.attrs.iter().find(|a| matches!(a.split(), Some(("bind", Some("id"), _)))) {
@@ -2556,6 +2576,43 @@ fn has_top_level(text: &str, chars: &[char]) -> bool {
         }
     }
     false
+}
+
+/// The classes nsh/base's headless controls get for each part the element
+/// gives none: a look in the app's theme tokens.
+fn default_parts(tag: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    Some(match tag {
+        "Slider" => &[
+            ("trackClass", "h-6 justify-center"),
+            ("indicatorClass", "h-1.5 rounded-full bg-muted"),
+            ("rangeClass", "rounded-full bg-primary"),
+            ("thumbClass", "size-4 rounded-full border border-primary bg-background"),
+        ],
+        "Progress" => &[
+            ("trackClass", "h-2 overflow-hidden rounded-full bg-muted"),
+            ("indicatorClass", "h-full bg-primary"),
+        ],
+        // `class` only when the element has none: the label beside the box.
+        "Checkbox" => &[
+            ("class", "flex-row items-center gap-2"),
+            ("indicatorClass", "size-4 rounded-sm border border-primary checked:bg-primary"),
+        ],
+        "Switch" => &[
+            ("class", "flex-row items-center gap-2"),
+            ("trackClass", "h-5 w-9 justify-center rounded-full bg-muted px-0.5 checked:bg-primary"),
+            ("thumbClass", "size-4 rounded-full bg-background transition-transform checked:translate-x-4"),
+        ],
+        _ => return None,
+    })
+}
+
+/// Whether the element gives the prop `name` (camelCase), as written,
+/// bound (`:name`, `v-bind:name`) or in kebab-case.
+fn gives_prop(e: &Element, name: &str) -> bool {
+    e.attrs.iter().any(|a| {
+        let written = a.name.strip_prefix("v-bind:").or_else(|| a.name.strip_prefix(':')).unwrap_or(&a.name);
+        written == name || camel(written) == name
+    })
 }
 
 /// What `<Teleport to>` can name: `body`, or `#id`, a `<View id>`.

@@ -22,6 +22,7 @@ nsh-vue compiles each `.vue` file to a `.tsx` file beside it (`Counter.vue` → 
 - Use a `Button` (from `nsh/base`) for a button. A `View` takes `@press` too. `@click` on NSH's elements is an error that says to write `@press`.
 - Browser tags are errors that name the NSH element instead: `<div>` → `<View>`, `<p>` → `<Text>`, `<select>` → `<Select :items>`. Events carry NSH payloads (`e.value`, not `e.target.value`).
 - A `Checkbox` or `Radio` with a `value` and a `v-model` binds as in Vue (an array that holds the value; the picked value).
+- `Slider`, `Progress`, `Switch` and `Checkbox` from `nsh/base` get a default look (theme tokens) for each part class left out (`trackClass`, `thumbClass`, …), and `Switch`/`Checkbox` without a `class` lay out in a row with their label; give a part class to replace its default. `Radio` draws nothing: draw its dot.
 - `v-model` on NSH controls (`Input`, `Select`, `Slider`, ...) binds `value` with `onChange`. `Switch`, `Checkbox` and `Radio` bind `checked`. `Toggle` binds `pressed`. On a `.vue` component it binds `modelValue` with `onUpdateModelValue`.
 - Colors are theme tokens (`bg-primary`, `text-foreground`, `rounded-(--radius)`), never hex.
 - `<style>` blocks are rejected. Use Tailwind `class` or `:style` objects. A static `style="padding: 4px"` becomes a style object (`4px` is 4); CSS variables and `!important` are errors.

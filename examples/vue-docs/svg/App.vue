@@ -41,7 +41,7 @@ function remove(stat) {
 <View v-for="stat in stats" class="flex-row items-center gap-2">
   <Text class="w-5">{{stat.label}}</Text>
   <!-- PORT: <input type="range"> is NSH's Slider -->
-  <Slider v-model="stat.value" :min="0" :max="100" class="w-40" :accessibilityLabel="stat.label" trackClass="h-6 justify-center" indicatorClass="h-1.5 rounded-full bg-muted" rangeClass="rounded-full bg-primary" thumbClass="size-4 rounded-full border border-primary bg-background" />
+  <Slider v-model="stat.value" :min="0" :max="100" class="w-40" :accessibilityLabel="stat.label" />
   <Text class="w-8">{{stat.value}}</Text>
   <Button @press="remove(stat)" :accessibilityLabel="`Remove ${stat.label}`"><Text>X</Text></Button>
 </View>

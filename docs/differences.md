@@ -26,6 +26,8 @@ NSH draws native views, not HTML, so a template written for the browser changes 
 | `<img>`, `<a>` | `<Image>`, `<Link>` |
 | `<svg>` | `<Canvas :draw="(cx) => …">`, drawn with the HTML Canvas 2D API (`Path2D` reads SVG path data); a press on it says where it landed (`e.position`) |
 
+NSH's controls in `nsh/base` have behaviour and no look: a `Slider` draws nothing until its parts have classes. nsh-vue gives `Slider`, `Progress`, `Switch` and `Checkbox` a look in the theme's tokens for each part the element gives no class (`trackClass`, `thumbClass`, …), as the browser gives its inputs one, and a `Switch` or `Checkbox` with no `class` of its own a row with its label. A part class the element gives replaces that part's default, and a `v-bind` object replaces them too. `Radio` has no parts: draw its dot in its content.
+
 Other differences:
 
 - Events carry NSH's payload, not a DOM event: `e.target.value` is `e.value` (`e.text` for `@submit`).

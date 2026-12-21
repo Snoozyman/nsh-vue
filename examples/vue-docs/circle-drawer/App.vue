@@ -101,7 +101,7 @@ function draw(cx) {
 
   <View v-if="adjusting" class="absolute left-[50%] top-[50%] -ml-[175px] -mt-[50px] h-[100px] w-[350px] items-center justify-center gap-2 rounded-sm bg-popover px-5 py-1.5 shadow-lg" @press.stop>
     <Text class="text-popover-foreground">Adjust radius of circle at ({{ selected.cx }}, {{ selected.cy }})</Text>
-    <Slider v-model="selected.r" :min="1" :max="300" class="w-[200px]" accessibilityLabel="Radius" trackClass="h-6 justify-center" indicatorClass="h-1.5 rounded-full bg-muted" rangeClass="rounded-full bg-primary" thumbClass="size-4 rounded-full border border-primary bg-background" />
+    <Slider v-model="selected.r" :min="1" :max="300" class="w-[200px]" accessibilityLabel="Radius" />
   </View>
 </View>
 </View>

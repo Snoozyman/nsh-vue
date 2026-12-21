@@ -38,12 +38,12 @@ onUnmounted(() => {
 <template>
 <View class="gap-2 p-4">
 <!-- PORT: <progress> runs 0..1; NSH's Progress runs 0..100 -->
-<Text>Elapsed Time:</Text><Progress :value="progressRate * 100" class="w-60" trackClass="h-2 overflow-hidden rounded-full bg-muted" indicatorClass="h-full bg-primary" />
+<Text>Elapsed Time:</Text><Progress :value="progressRate * 100" class="w-60" />
 
 <Text>{{ (elapsed / 1000).toFixed(1) }}s</Text>
 
 <View>
-  <Text>Duration:</Text> <Slider v-model="duration" :min="1" :max="30000" class="w-60" trackClass="h-6 justify-center" indicatorClass="h-1.5 rounded-full bg-muted" rangeClass="rounded-full bg-primary" thumbClass="size-4 rounded-full border border-primary bg-background" />
+  <Text>Duration:</Text> <Slider v-model="duration" :min="1" :max="30000" class="w-60" />
   <Text>{{ (duration / 1000).toFixed(1) }}s</Text>
 </View>
 
