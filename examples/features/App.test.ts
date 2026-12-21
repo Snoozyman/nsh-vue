@@ -82,15 +82,23 @@ test("<component :is> is made again when `is` changes, not when a prop does", as
   const app = await open("./App.tsx", tall);
   await app.waitFor("Pane A: hello");
   await app.waitFor("Pane B: static");
-  await app.waitFor("Panes made: 2");
+  await app.waitFor("Panes made: 3");
   await app.press("Relabel");
   await app.waitFor("Pane A: world");
-  await app.waitFor("Panes made: 2");
+  await app.waitFor("Panes made: 3");
   await app.press("Switch");
   await app.waitFor("Pane B: world");
-  await app.waitFor("Panes made: 3");
+  await app.waitFor("Panes made: 4");
   await app.press("Clear");
   await app.waitUntil(() => !app.shows("Pane B: world") && app.shows("Pane B: static"));
+});
+
+test("<component :is> takes a string: the name of one of the setup's components", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Pane B: by name");
+  await app.press("Name the other pane");
+  await app.waitFor("Pane A: by name");
+  await app.waitUntil(() => !app.shows("Pane B: by name"));
 });
 
 test("attributes a component does not declare fall through to its root", async () => {
@@ -116,6 +124,17 @@ test("<Teleport to=\"body\"> shows its children above the page, unclipped", asyn
   await app.waitUntil(() => app.layout("id:toast")?.y === 0);
   await app.press("Keep in place");
   await app.waitUntil(() => (app.layout("id:toast")?.y ?? 0) > 500);
+});
+
+test("<Teleport to=\"#id\"> shows its children at the end of the <View id>, until it goes", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.press("Send a note");
+  await app.waitFor("A note from the button row");
+  const note = app.layout("id:sent-note")!;
+  const label = app.layout("text:Notes:")!;
+  if (note.y <= label.y) throw new Error(`the note is not under Notes: ${JSON.stringify({ note, label })}`);
+  await app.press("Take the note back");
+  await app.waitUntil(() => !app.shows("A note from the button row"));
 });
 
 /** The app on a held clock: a motion moves only as the test moves the clock. */
@@ -438,4 +457,15 @@ test("a press with the right or middle button runs that listener", async () => {
   await app.press("Click with any button", { button: "middle" });
   await app.press("Click with any button");
   await app.waitFor("Clicks: RML");
+});
+
+test("Suspense shows its fallback until every async setup below it resolves", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.press("Load the greetings");
+  await app.waitFor("Loading greetings…");
+  if (app.shows("Hello, Ada from the suspense demo, mounted")) throw new Error("the content shows before Grace is ready");
+  await app.waitFor("Hello, Grace from the suspense demo, mounted");
+  await app.waitFor("Hello, Ada from the suspense demo, mounted");
+  await app.waitUntil(() => !app.shows("Loading greetings…"));
+  await app.waitFor("Suspense events: pending, fallback, resolve");
 });

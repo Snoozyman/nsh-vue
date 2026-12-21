@@ -351,7 +351,7 @@ pub(crate) fn generate(
     // Setup runs untracked, as Vue's does: what it reads is read once, so a
     // parent that calls the component inside a binding (`{Counter}`) does not
     // make it again when that changes.
-    g.helpers.insert("__component");
+    g.helpers.insert(if setup.is_async { "__asyncComponent" } else { "__component" });
     if g.updated {
         g.helpers.insert("__updates");
     }
@@ -375,7 +375,13 @@ pub(crate) fn generate(
     // The setup returns its template as a function, which `__component`
     // calls under what the setup provided (`provide`). (`__setup`, the
     // runtime's older helper, stays for files compiled before.)
-    out.push("return __component(__props, () => {\n");
+    // An async setup (it awaits at its top) resolves to its template, and
+    // gets its frame back after each `await` from `__f`.
+    out.push(if setup.is_async {
+        "return __asyncComponent(__props, async (__f) => {\n"
+    } else {
+        "return __component(__props, () => {\n"
+    });
     if g.updated {
         // Before the setup's code, whose `onUpdated` hooks go here.
         out.push("const __u = __updates();\n");
@@ -914,6 +920,23 @@ impl Gen {
     }
 
     fn element_body(&mut self, e: &Element, in_for: bool, indent: &str) {
+        // `<View id="modals">`: NSH's views have no id, so it names a target
+        // for `<Teleport to="#modals">`, whose children show at its end.
+        if matches!(e.tag.as_str(), "View" | "ScrollView")
+            && self.imports.get(&e.tag).is_some_and(|m| m == "nsh")
+            && let Some(id) = e.attr("id").filter(|a| a.value.is_some())
+        {
+            let mut element = e.clone();
+            element.attrs.retain(|a| a.name != "id");
+            element.children.push(Node::Element(Element {
+                tag: "__TeleportTarget".to_owned(),
+                offset: id.name_offset,
+                attrs: vec![id.clone()],
+                children: Vec::new(),
+            }));
+            self.helpers.insert("__TeleportTarget");
+            return self.element_body(&element, in_for, indent);
+        }
         let moving = self.moving.iter().find(|m| m.0 == e.offset).cloned();
         let lower = e.tag.to_ascii_lowercase();
         match lower.as_str() {
@@ -949,15 +972,23 @@ impl Gen {
             "keep-alive" | "keepalive" if !self.bindings.contains_key("KeepAlive") => {
                 return self.keep_alive(e, in_for, indent);
             }
-            "suspense" => {
-                return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
+            "suspense" if !self.bindings.contains_key("Suspense") => {
+                // The runtime's `__Suspense`: its default slot is the content,
+                // `#fallback` a prop, and its events (`@resolve`) props too.
+                let mut element = e.clone();
+                element.tag = "__Suspense".to_owned();
+                if let Some(attr) = e.attrs.iter().find(|a| matches!(a.name.as_str(), "timeout" | ":timeout" | "suspensible" | ":suspensible")) {
+                    return self.error(attr.name_offset, "<Suspense> shows its fallback at once and takes no `timeout` or `suspensible`");
+                }
+                self.helpers.insert("__Suspense");
+                return self.element_body(&element, in_for, indent);
             }
             _ => {}
         }
         // The runtime's own tags (`__Dynamic`) keep their name.
         let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__KeepAlive" | "__Teleport" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__KeepAlive" | "__Suspense" | "__Teleport" | "__TeleportTarget" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1372,7 +1403,7 @@ impl Gen {
     }
 
     /// `<Teleport to="body">`: the runtime's `__Teleport`, its children on NSH's
-    /// layer above the page. NSH has that one layer: `body` is the one target.
+    /// layer above the page; `to="#id"`, at the end of the `<View id>` with that id.
     fn teleport(&mut self, e: &Element, in_for: bool, indent: &str) {
         let mut element = e.clone();
         element.tag = "__Teleport".to_owned();
@@ -1380,26 +1411,58 @@ impl Gen {
         let mut to = false;
         for attr in &e.attrs {
             match (attr.name.as_str(), attr.value.as_deref()) {
-                ("to", Some("body")) => to = true,
+                ("to", Some(target)) if teleport_target(target) => {
+                    to = true;
+                    element.attrs.push(attr.clone());
+                }
                 ("to", _) => {
                     return self.error(
                         attr.value_offset,
-                        "<Teleport> goes to `body`: NSH has one layer above the page, where its children show outside the layout around them",
+                        "<Teleport> goes to `body`, NSH's layer above the page, or to `#id`, the end of the <View id=\"id\"> with that id: NSH has no other selectors",
                     );
                 }
+                // A bound target is checked as it changes.
                 (":to" | "v-bind:to", _) => {
-                    return self.error(attr.name_offset, "<Teleport> goes to `body`, written as it is: `to=\"body\"`");
+                    to = true;
+                    element.attrs.push(attr.clone());
                 }
-                // Vue's `defer` waits for a target made later; NSH's layer is always there.
+                // Vue's `defer` waits for a target made later; a target here
+                // takes what goes to it whenever it is made.
                 ("defer", _) => {}
                 _ => element.attrs.push(attr.clone()),
             }
         }
         if !to {
-            return self.error(e.offset, "<Teleport> needs `to=\"body\"`");
+            return self.error(e.offset, "<Teleport> needs `to`: `to=\"body\"` or `to=\"#id\"`");
         }
         self.helpers.insert("__Teleport");
         self.element_body(&element, in_for, indent);
+    }
+
+    /// `name="fade"` on `<Transition>` or `<TransitionGroup>`: the NSH motions
+    /// that play what the CSS of Vue's guide does for that name, as `enter`
+    /// and `leave`. An `enter` or `leave` of its own wins.
+    fn transition_name(&mut self, e: &Element, attr: &template::Attr) {
+        let tag = if e.tag.to_ascii_lowercase().contains("group") { "TransitionGroup" } else { "Transition" };
+        let Some((enter, leave)) = attr.value.as_deref().and_then(named_motions) else {
+            let names: Vec<&str> = NAMED_MOTIONS.iter().map(|(name, ..)| *name).collect();
+            return self.error(
+                attr.value_offset,
+                format!(
+                    "<{tag}> plays NSH's motions, not CSS classes: `name` is one of {}, or give `enter=\"fadeIn\" leave=\"fadeOut\"`",
+                    names.join(", ")
+                ),
+            );
+        };
+        let given = |prop: &str| {
+            e.attrs.iter().any(|a| a.name == prop || matches!(a.split(), Some(("bind", Some(p), _)) if p == prop))
+        };
+        if !given("enter") {
+            self.out.push(&format!(" enter={}", json(enter)));
+        }
+        if !given("leave") {
+            self.out.push(&format!(" leave={}", json(leave)));
+        }
     }
 
     /// `<Transition>`: the runtime's `__Transition`, which takes over its
@@ -1428,10 +1491,7 @@ impl Gen {
                         "<Transition> takes `mode=\"out-in\"`, or no mode (both at once); nsh-vue has no `in-out`",
                     ),
                 },
-                ("name", _) => self.error(
-                    attr.name_offset,
-                    "<Transition> moves with NSH's motions, not CSS classes: name them with `enter=\"fadeIn\" leave=\"fadeOut\"` (or `:enter` a motion of your own)",
-                ),
+                ("name", _) => self.transition_name(e, attr),
                 (_, Some(("bind", Some(prop @ ("enter" | "leave" | "appear")), m))) if m.is_empty() => {
                     if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
                         self.out.push(&format!(" {prop}={{"));
@@ -1628,9 +1688,10 @@ impl Gen {
                     attr.name_offset,
                     "`tag` names the element the rows go in: `tag=\"View\"`",
                 ),
-                ("name" | "move-class", _) => self.error(
+                ("name", _) => self.transition_name(e, attr),
+                ("move-class", _) => self.error(
                     attr.name_offset,
-                    "<TransitionGroup> moves with NSH's motions and layout animations, not CSS classes: name them with `enter=\"fadeIn\" leave=\"fadeOut\"` and `move=\"spring\"`",
+                    "<TransitionGroup> moves its rows with a layout animation, not a CSS class: `move=\"spring\"`, or `:move` a `LayoutAnimationConfig`",
                 ),
                 (_, Some(("bind", Some(prop @ ("enter" | "leave" | "appear" | "move")), m))) if m.is_empty() => {
                     if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
@@ -1683,10 +1744,32 @@ impl Gen {
             element.tag = name.to_owned();
             element.attrs.retain(|a| a.name != "is");
         } else {
+            self.name_components(&mut element, is.name_offset);
             self.helpers.insert("__Dynamic");
             element.tag = "__Dynamic".to_owned();
         }
         self.element_body(&element, in_for, indent);
+    }
+
+    /// What a string in `:is` names: the components of the setup (imported or
+    /// made there), by name, as `__named`; `:is="'Row'"` and `:is="'my-row'"` find `Row`.
+    fn name_components(&self, element: &mut Element, offset: usize) {
+        let mut names: Vec<&str> = self
+            .bindings
+            .keys()
+            .map(String::as_str)
+            .filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase()))
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        names.sort_unstable();
+        element.attrs.push(template::Attr {
+            name: ":__named".to_owned(),
+            name_offset: offset,
+            value: Some(format!("{{ {} }}", names.join(", "))),
+            value_offset: offset,
+        });
     }
 
     /// `<KeepAlive>` around `<component :is="current">`: the runtime's
@@ -1732,6 +1815,9 @@ impl Gen {
             return self.error(child.offset, ONE);
         }
         let mut element = child.clone();
+        if let Some(is) = child.attrs.iter().find(|a| matches!(a.split(), Some(("bind", Some("is"), _)))) {
+            self.name_components(&mut element, is.name_offset);
+        }
         element.tag = "__KeepAlive".to_owned();
         element.attrs.extend(options);
         self.helpers.insert("__KeepAlive");
@@ -2464,6 +2550,34 @@ fn has_top_level(text: &str, chars: &[char]) -> bool {
         }
     }
     false
+}
+
+/// What `<Teleport to>` can name: `body`, or `#id`, a `<View id>`.
+fn teleport_target(to: &str) -> bool {
+    to == "body"
+        || to
+            .strip_prefix('#')
+            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+}
+
+/// The names Vue's guide gives its transitions, with the NSH motions that
+/// move as its CSS for them does: `enter`, then `leave`.
+const NAMED_MOTIONS: &[(&str, &str, &str)] = &[
+    ("fade", "fadeIn", "fadeOut"),
+    // From and to 20px on the right, fading (the guide's `slide-fade`, and `list`).
+    ("slide-fade", "fadeInRight", "fadeOutRight"),
+    ("list", "fadeInRight", "fadeOutRight"),
+    // In from below, out going up (the guide's `slide-up`).
+    ("slide-up", "fadeInUp", "fadeOutUp"),
+    ("slide-down", "fadeInDown", "fadeOutDown"),
+    ("zoom", "zoomIn", "zoomOut"),
+    ("scale", "zoomIn", "zoomOut"),
+    ("pop", "popIn", "popOut"),
+    ("bounce", "bounceIn", "zoomOut"),
+];
+
+fn named_motions(name: &str) -> Option<(&'static str, &'static str)> {
+    NAMED_MOTIONS.iter().find(|(n, ..)| *n == name.trim()).map(|(_, enter, leave)| (*enter, *leave))
 }
 
 #[cfg(test)]

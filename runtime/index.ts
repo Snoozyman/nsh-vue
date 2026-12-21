@@ -404,7 +404,7 @@ function watcher(run: (onCleanup: OnCleanup, resumed: boolean) => void): WatchHa
   const onCleanup: OnCleanup = (fn) => {
     cleanups.push(fn);
   };
-  effect(() => {
+  owned(() => effect(() => {
     resumes();
     if (stopped) return;
     if (paused) {
@@ -422,7 +422,7 @@ function watcher(run: (onCleanup: OnCleanup, resumed: boolean) => void): WatchHa
     } finally {
       activeWatcher = outer;
     }
-  });
+  }));
   const stop = () => {
     stopped = true;
     runCleanups();
@@ -525,7 +525,7 @@ export function getCurrentScope(): EffectScope | undefined {
 /** Runs `fn` when the active scope stops; in a component's setup, outside a scope, when the component goes away. */
 export function onScopeDispose(fn: () => void): void {
   if (activeScope) activeScope.stops.push(fn);
-  else cleanup(fn);
+  else owned(() => cleanup(fn));
 }
 
 // ------------------------------------------------------- more refs ---
@@ -884,17 +884,17 @@ export function storeToRefs<S extends object>(
 
 /** Runs `fn` once the component's views are made. */
 export function onMounted(fn: () => void) {
-  effect(() => untracked(fn));
+  owned(() => effect(() => untracked(fn)));
 }
 
 /** Runs `fn` when the component goes away: its `v-if` hides, its `v-for` row leaves, its page pops. */
 export function onUnmounted(fn: () => void) {
-  cleanup(fn);
+  owned(() => cleanup(fn));
 }
 
 /** The same as `onUnmounted`: NSH removes a component's views after its cleanups. */
 export function onBeforeUnmount(fn: () => void) {
-  cleanup(fn);
+  owned(() => cleanup(fn));
 }
 
 /** A component's `onUpdated` hooks, and whether its template has shown a change since they last ran. */
@@ -1031,6 +1031,11 @@ interface Frame {
   attrs?: Record<string, any>;
   /** Its `onBeforeMount` hooks. */
   beforeMount?: (() => void)[];
+  /**
+   * After an `await` in its async setup: what needs the component to own it
+   * (hooks, watchers, cleanups), run once the component shows, in it.
+   */
+  later?: (() => void)[];
   /** Its `onUpdated` hooks, when its script imports `onUpdated`. */
   updates?: __Updates;
 }
@@ -1283,16 +1288,39 @@ function keyMatches(key: unknown, wanted: string): boolean {
  * props, and made again only when `is` changes (to another component, or to
  * nothing: `null`, `undefined`, `false`). Its props stay live.
  */
-export function __Dynamic(props: { is: Component<any> | null | undefined | false; [prop: string]: any }): ReturnType<Component> {
-  const [, rest] = split(props, ["is"]);
+export function __Dynamic(props: {
+  is: Component<any> | string | null | undefined | false;
+  __named?: Record<string, unknown>;
+  [prop: string]: any;
+}): ReturnType<Component> {
+  const [, rest] = split(props, ["is", "__named"]);
   return () => {
-    const is = props.is;
+    const is = resolveIs(props.is, props.__named);
     if (!is) return null;
-    if (typeof is !== "function") {
-      throw new Error(`nsh-vue: <component :is> takes a component, not ${JSON.stringify(is)}: import it and bind it, :is="Row"`);
-    }
     return untracked(() => is(rest));
   };
+}
+
+/**
+ * What `<component :is>` shows: a component, or nothing (`null`,
+ * `undefined`, `false`), or one of the setup's components by its name, as
+ * Vue resolves a registered one: `'Row'`, or `'my-row'` for `Row`.
+ */
+function resolveIs(is: unknown, named: Record<string, unknown> | undefined): Component<any> | null {
+  if (!is) return null;
+  if (typeof is === "function") return is as Component<any>;
+  if (typeof is === "string") {
+    const pascal = is.replace(/(^|-)(\w)/g, (_, __, c: string) => c.toUpperCase());
+    const found = named?.[is] ?? named?.[pascal];
+    if (typeof found === "function") return found as Component<any>;
+    const names = Object.entries(named ?? {})
+      .filter(([, c]) => typeof c === "function")
+      .map(([n]) => n);
+    throw new Error(
+      `nsh-vue: <component :is=${JSON.stringify(is)}> names no component of this setup${names.length ? ` (${names.join(", ")})` : ""}: import it, or bind it, :is="Row"`,
+    );
+  }
+  throw new Error(`nsh-vue: <component :is> takes a component or its name, not ${JSON.stringify(is)}`);
 }
 
 /**
@@ -1336,23 +1364,21 @@ interface KeptRow {
  * child would.
  */
 export function __KeepAlive(props: {
-  is: Component<any> | null | undefined | false;
+  is: Component<any> | string | null | undefined | false;
+  __named?: Record<string, unknown>;
   include?: KeepPattern;
   exclude?: KeepPattern;
   max?: number | string;
   [prop: string]: any;
 }): ReturnType<Component> {
-  const [, rest] = split(props, ["is", "include", "exclude", "max"]);
+  const [, rest] = split(props, ["is", "__named", "include", "exclude", "max"]);
   const rows = signal<KeptRow[]>([]);
   const parent = untracked(() => Provided());
   effect(() => {
-    const is = props.is;
+    const is = resolveIs(props.is, props.__named);
     const { include, exclude } = props;
     const max = Number(props.max ?? 0);
     untracked(() => {
-      if (is && typeof is !== "function") {
-        throw new Error(`nsh-vue: <component :is> takes a component, not ${JSON.stringify(is)}: import it and bind it, :is="Row"`);
-      }
       const keeps = (c: Component<any>) => (include === undefined || matches(c, include)) && !matches(c, exclude);
       const old = rows();
       const current = is ? (old.find((r) => r.is === is) ?? { is, active: signal(false) }) : null;
@@ -1408,33 +1434,65 @@ function kept(fn: () => void, when: boolean) {
   const active = provides?.[KEPT] as Signal<boolean> | undefined;
   if (!active) return;
   let first = true;
-  effect(() => {
+  owned(() => effect(() => {
     const on = active();
     const was = first;
     first = false;
     // Activated as it first shows; deactivated only once it showed.
     if (on === when && (when || !was)) untracked(fn);
-  });
-  if (!when) cleanup(() => untracked(active) && untracked(fn));
+  }));
+  if (!when) owned(() => cleanup(() => untracked(active) && untracked(fn)));
 }
 
 /**
  * `<Teleport to="body">`: its children on NSH's layer above the page (an
  * `Overlay` without an anchor), outside the layout and clipping of the views
  * around it, while they stay the component's for context, events and
- * lifetime. `disabled`: in place, where the `<Teleport>` is.
+ * lifetime. `to="#id"`: at the end of the `<View id="id">`, after what
+ * went there before, whenever that view is made. `disabled`: in place,
+ * where the `<Teleport>` is.
  */
-export function __Teleport(props: { disabled?: boolean; children?: ReturnType<Component> }): ReturnType<Component> {
-  return () =>
-    props.disabled
-      ? props.children
-      : untracked(() =>
-          Overlay({
-            get children() {
-              return props.children;
-            },
-          }),
-        );
+export function __Teleport(props: { to: string; disabled?: boolean; children?: ReturnType<Component> }): ReturnType<Component> {
+  return () => {
+    if (props.disabled) return props.children;
+    const to = props.to;
+    if (to === "body") {
+      return untracked(() =>
+        Overlay({
+          get children() {
+            return props.children;
+          },
+        }),
+      );
+    }
+    if (typeof to !== "string" || !/^#[\w-]+$/.test(to)) {
+      throw new Error(`<Teleport to=${JSON.stringify(to)}>: NSH has \`body\` and \`#id\`, the <View id="id"> with that id`);
+    }
+    const goes: Teleported = { children: untracked(() => props.children) };
+    const target = teleportTarget(to.slice(1));
+    untracked(() => target.update((list) => [...list, goes]));
+    cleanup(() => target.update((list) => list.filter((g) => g !== goes)));
+    return null;
+  };
+}
+
+/** What a `<Teleport to="#id">` shows at its target. */
+interface Teleported {
+  children: unknown;
+}
+
+const teleportTargets = new Map<string, Signal<Teleported[]>>();
+
+function teleportTarget(id: string) {
+  let target = teleportTargets.get(id);
+  if (!target) teleportTargets.set(id, (target = signal<Teleported[]>([])));
+  return target;
+}
+
+/** The end of a `<View id="id">`: what each `<Teleport to="#id">` shows there, in the order they came. */
+export function __TeleportTarget(props: { id: string }): ReturnType<Component> {
+  const target = teleportTarget(props.id);
+  return (() => target().map((g) => g.children)) as ReturnType<Component>;
 }
 
 /**
@@ -1950,6 +2008,161 @@ function made<T>(props: Record<string, any>, setup: () => () => T): T {
       },
     }) as T;
   });
+}
+
+/**
+ * Runs `fn`, which needs the component to own what it makes (an effect, a
+ * cleanup): now, or, after an `await` in an async setup, where the
+ * component no longer runs, once it shows.
+ */
+function owned(fn: () => void): void {
+  if (frame?.later) frame.later.push(fn);
+  else fn();
+}
+
+/**
+ * `await x` at the top of an async `<script setup>`, as the compiler writes
+ * it (`__resume(await x, __f)`): the setup's frame again for the code after
+ * it, as Vue's `withAsyncContext` restores the instance, until that code
+ * waits again or ends.
+ */
+export function __resume<T>(value: T, setupFrame: Frame): T {
+  setupFrame.later ??= [];
+  frame = setupFrame;
+  queueMicrotask(() => {
+    if (frame === setupFrame) frame = null;
+  });
+  return value;
+}
+
+/** What a `<Suspense>` gives the components below it: each async setup tells it of its promise. */
+interface SuspenseRegistry {
+  add(promise: Promise<unknown>): void;
+}
+
+const SUSPENSE = Symbol("nsh-vue.suspense");
+
+/**
+ * A component whose `<script setup>` awaits: shows nothing until its setup
+ * resolves, then its template, as Vue's async setup does. A `<Suspense>`
+ * above it waits for it. A setup that throws goes to `onErrorCaptured`.
+ */
+export function __asyncComponent<T>(
+  props: Record<string, any>,
+  setup: (setupFrame: Frame) => Promise<() => T>,
+): ReturnType<Component> {
+  const catcher = untracked(() => Provided()?.[CATCHER]) as Catcher | undefined;
+  if (!catcher) return madeAsync(props, setup);
+  return ErrorBoundary({
+    fallback: (error) => captured(catcher, error),
+    get children() {
+      return madeAsync(props, setup) as never;
+    },
+  }) as ReturnType<Component>;
+}
+
+function madeAsync<T>(props: Record<string, any>, setup: (setupFrame: Frame) => Promise<() => T>): ReturnType<Component> {
+  return untracked(() => {
+    const parent = Provided();
+    const outer = frame;
+    const current: Frame = { props, parent, own: null };
+    frame = current;
+    let promise: Promise<() => T>;
+    try {
+      promise = setup(current);
+    } finally {
+      frame = outer;
+    }
+    const done = signal<{ render: () => T } | { error: unknown } | null>(null);
+    (parent?.[SUSPENSE] as SuspenseRegistry | undefined)?.add(promise);
+    promise.then(
+      (render) => done.set({ render }),
+      (error) => done.set({ error }),
+    );
+    return () => {
+      const result = done();
+      if (!result) return null;
+      if ("error" in result) throw result.error;
+      return untracked(() => {
+        // The hooks and watchers made after an `await`, owned here.
+        const later = current.later ?? [];
+        current.later = undefined;
+        for (const fn of later) fn();
+        for (const hook of current.beforeMount ?? []) hook();
+        const own = current.own;
+        if (!own) return result.render();
+        return Provided.Provider({
+          value: own,
+          get children() {
+            return result.render() as never;
+          },
+        });
+      });
+    };
+  }) as ReturnType<Component>;
+}
+
+/**
+ * `<Suspense>`: its default content, made at once but hidden, and its
+ * `#fallback` in its place until every async setup below it has resolved,
+ * as in Vue. Then the content shows, and async components made after that
+ * show nothing until they are ready, without the fallback.
+ */
+export function __Suspense(props: {
+  children?: any;
+  fallback?: any;
+  onPending?: () => void;
+  onFallback?: () => void;
+  onResolve?: () => void;
+}): ReturnType<Component> {
+  const pending = signal(0);
+  const resolved = signal(false);
+  const parent = untracked(() => Provided());
+  const value = Object.create(parent) as Provides;
+  value[SUSPENSE] = {
+    add(promise) {
+      if (untracked(resolved)) return;
+      pending.update((n) => n + 1);
+      const settle = () => pending.update((n) => n - 1);
+      promise.then(settle, settle);
+    },
+  } satisfies SuspenseRegistry;
+  untracked(() => props.onPending?.());
+  let fellBack = false;
+  // Once the content is made, its async setups have told of themselves.
+  effect(() => {
+    if (pending() > 0) {
+      if (!fellBack) {
+        fellBack = true;
+        untracked(() => props.onFallback?.());
+      }
+      return;
+    }
+    if (untracked(resolved)) return;
+    resolved.set(true);
+    untracked(() => props.onResolve?.());
+  });
+  // Made once, here: a getter of View's children may be read again.
+  const content = Provided.Provider({
+    value,
+    get children() {
+      return props.children as never;
+    },
+  });
+  return View({
+    get style() {
+      return { flexGrow: 1 };
+    },
+    children: [
+      View({
+        get style() {
+          return resolved() ? { flexGrow: 1 } : { display: "none" as const };
+        },
+        children: content,
+      }),
+      () => (resolved() ? null : props.fallback),
+    ],
+  }) as ReturnType<Component>;
 }
 
 /**

@@ -598,7 +598,7 @@ fn component_is_names_the_component_to_make() {
         "Switcher.vue",
         "<script setup>\nimport Row from './Row.vue'\nimport { ref } from 'nsh-vue'\nconst current = ref(Row)\n</script>\n<template>\n  <component :is=\"current\" title=\"a\" @close=\"current = null\" />\n  <component is=\"Row\" :title=\"1\" />\n</template>",
     );
-    assert!(code.contains("<__Dynamic is={current.value} title={\"a\"} onClose={() => { current.value = null\n}} />"), "{code}");
+    assert!(code.contains("<__Dynamic is={current.value} title={\"a\"} onClose={() => { current.value = null\n}} __named={{ Row, Switcher }} />"), "{code}");
     assert!(code.contains("<Row title={1} />"), "{code}");
     assert!(code.contains("import { __Dynamic, __component } from \"nsh-vue\";"), "{code}");
 }
@@ -668,10 +668,10 @@ fn teleport_goes_to_the_layer_above_the_page() {
         "Toast.vue",
         "<script setup>\nimport { Text } from 'nsh'\n</script>\n<template>\n  <Teleport to=\"body\" :disabled=\"off\" defer><Text>Hi</Text></Teleport>\n</template>",
     );
-    assert!(code.contains("<__Teleport disabled={__props.off}>") && code.contains("</__Teleport>"), "{code}");
+    assert!(code.contains("<__Teleport to={\"body\"} disabled={__props.off}>") && code.contains("</__Teleport>"), "{code}");
     assert!(!code.contains("__attrs"), "{code}");
-    let errors = refuse("<script setup>\nimport { Text } from 'nsh'\n</script>\n<template><Teleport to=\"#modals\"><Text>Hi</Text></Teleport></template>");
-    assert!(errors.contains("<Teleport> goes to `body`: NSH has one layer above the page"), "{errors}");
+    let errors = refuse("<script setup>\nimport { Text } from 'nsh'\n</script>\n<template><Teleport to=\"div\"><Text>Hi</Text></Teleport></template>");
+    assert!(errors.contains("<Teleport> goes to `body`, NSH's layer above the page, or to `#id`"), "{errors}");
 }
 
 #[test]
@@ -702,7 +702,7 @@ fn transition_takes_over_its_childs_condition() {
     assert!(!show.contains("__attrs"), "{show}");
 
     for (template, error) in [
-        ("<Transition name=\"fade\"><Text v-if=\"open\">Hi</Text></Transition>", "<Transition> moves with NSH's motions, not CSS classes"),
+        ("<Transition name=\"spin\"><Text v-if=\"open\">Hi</Text></Transition>", "<Transition> plays NSH's motions, not CSS classes: `name` is one of fade"),
         ("<Transition enter-active-class=\"a\"><Text v-if=\"open\">Hi</Text></Transition>", "`enter-active-class` on <Transition> is not supported"),
         ("<Transition @enter=\"n++\"><Text v-if=\"open\">Hi</Text></Transition>", "<Transition> has no `enter` event in nsh-vue"),
         ("<Transition><Text v-if=\"open\">A</Text><Text v-else>B</Text></Transition>", "needs `mode=\"out-in\"`"),
@@ -752,7 +752,7 @@ fn transition_group_moves_the_rows_of_its_v_for() {
         ("<TransitionGroup><Text v-for=\"i in 3\">A</Text></TransitionGroup>", "needs a `:key`"),
         ("<TransitionGroup><template v-for=\"i in 3\" :key=\"i\"><Text>A</Text></template></TransitionGroup>", "makes no one element to move per row"),
         ("<TransitionGroup tag=\"ul\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<ul> is a browser element"),
-        ("<TransitionGroup name=\"list\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "not CSS classes"),
+        ("<TransitionGroup name=\"spin\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "not CSS classes"),
         ("<TransitionGroup move=\"bounce\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "`move` is a layout animation"),
         ("<TransitionGroup @enter=\"n++\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<TransitionGroup> has no `enter` event"),
     ] {
@@ -848,7 +848,7 @@ fn keep_alive_keeps_the_components_of_one_component_is() {
         "Tabs.vue",
         "<script setup>\nimport { shallowRef } from \"vue\"\nimport A from \"./A.vue\"\nconst current = shallowRef(A)\n</script>\n<template><KeepAlive include=\"A,B\" :max=\"2\">\n  <component :is=\"current\" label=\"x\" />\n</KeepAlive></template>\n",
     );
-    assert!(code.contains("<__KeepAlive is={current.value} label={\"x\"} include={\"A,B\"} max={2} />"), "{code}");
+    assert!(code.contains("<__KeepAlive is={current.value} label={\"x\"} __named={{ A, Tabs }} include={\"A,B\"} max={2} />"), "{code}");
     assert!(code.contains("__KeepAlive"));
 }
 
@@ -897,4 +897,74 @@ fn a_dynamic_import_of_a_vue_file_reads_its_compiled_file() {
         "<script setup>\nimport { defineAsyncComponent } from \"vue\"\nconst Chart = defineAsyncComponent(() => import(\"./Chart.vue\"))\n</script>\n<template><Chart /></template>\n",
     );
     assert!(code.contains("defineAsyncComponent(() => import(\"./Chart\"))"), "{code}");
+}
+
+#[test]
+fn a_setup_that_awaits_is_async_and_gets_its_frame_back_after_each_await() {
+    let code = compile(
+        "Slow.vue",
+        "<script setup>\nimport { Text } from \"nsh\"\nconst a = await load()\nasync function load() { return await fetch(\"x\") }\nconst f = async () => await a\nfor (const x of [1]) await x\n</script>\n<template><Text>{{ a }}</Text></template>\n",
+    );
+    assert!(code.contains("return __asyncComponent(__props, async (__f) => {"), "{code}");
+    assert!(code.contains("const a = __resume(await load(), __f)"), "{code}");
+    assert!(code.contains("for (const x of [1]) __resume(await x, __f)"), "{code}");
+    // An await in a function of the setup waits in that function only.
+    assert!(code.contains("return await fetch(\"x\")"), "{code}");
+    assert!(code.contains("async () => await a"), "{code}");
+    assert!(!code.contains("__component("), "{code}");
+}
+
+#[test]
+fn a_setup_that_awaits_takes_no_for_await() {
+    let shown = refuse("<script setup>\nfor await (const x of xs()) {}\n</script>\n<template><View /></template>\n");
+    assert!(shown.contains("for await"), "{shown}");
+}
+
+#[test]
+fn suspense_is_the_runtime_s_with_its_fallback_and_events() {
+    let code = compile(
+        "Page.vue",
+        "<script setup>\nimport { Text } from \"nsh\"\nimport Slow from \"./Slow.vue\"\nconst done = () => {}\n</script>\n<template><Suspense @resolve=\"done\"><Slow /><template #fallback><Text>wait</Text></template></Suspense></template>\n",
+    );
+    assert!(code.contains("<__Suspense onResolve={done}"), "{code}");
+    assert!(code.contains("fallback={<Text>wait</Text>}"), "{code}");
+    assert!(code.contains("</__Suspense>"), "{code}");
+    let shown = refuse("<script setup>\n</script>\n<template><Suspense :timeout=\"5\"><View /></Suspense></template>\n");
+    assert!(shown.contains("timeout"), "{shown}");
+}
+
+#[test]
+fn teleport_goes_to_body_or_to_a_view_s_id() {
+    let code = compile(
+        "Notes.vue",
+        "<script setup>\nimport { Text, View } from \"nsh\"\nconst where = \"#notes\"\n</script>\n<template><View><Teleport to=\"#notes\"><Text>a</Text></Teleport><Teleport :to=\"where\"><Text>b</Text></Teleport><View id=\"notes\" class=\"p-2\"><Text>Notes</Text></View></View></template>\n",
+    );
+    assert!(code.contains("<__Teleport to={\"#notes\"}>"), "{code}");
+    assert!(code.contains("<__Teleport to={where}>"), "{code}");
+    assert!(code.contains("<__TeleportTarget id={\"notes\"} />"), "{code}");
+    assert!(!code.contains("<View id="), "{code}");
+    let shown = refuse("<script setup>\nimport { View } from \"nsh\"\n</script>\n<template><Teleport to=\".modals\"><View /></Teleport></template>\n");
+    assert!(shown.contains("`#id`"), "{shown}");
+}
+
+#[test]
+fn a_bound_is_can_name_the_setup_s_components() {
+    let code = compile(
+        "Switcher.vue",
+        "<script setup>\nimport { ref } from \"vue\"\nimport Row from \"./Row.vue\"\nconst which = ref(\"Row\")\n</script>\n<template><component :is=\"which\" /><KeepAlive><component :is=\"which\" /></KeepAlive></template>\n",
+    );
+    assert!(code.contains("<__Dynamic is={which.value} __named={{ Row, Switcher }} />"), "{code}");
+    assert!(code.contains("<__KeepAlive is={which.value} __named={{ Row, Switcher }} />"), "{code}");
+}
+
+#[test]
+fn a_transition_s_name_plays_the_motions_vue_s_guide_gives_it() {
+    let script = "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'vue'\nconst open = ref(true)\n</script>\n";
+    let code = compile("Fade.vue", &format!("{script}<template><Transition name=\"fade\"><Text v-if=\"open\">Hi</Text></Transition></template>"));
+    assert!(code.contains("<__Transition enter=\"fadeIn\" leave=\"fadeOut\""), "{code}");
+    let code = compile("Slide.vue", &format!("{script}<template><Transition name=\"slide-fade\" leave=\"zoomOut\"><Text v-if=\"open\">Hi</Text></Transition></template>"));
+    assert!(code.contains("enter=\"fadeInRight\""), "{code}");
+    assert!(code.contains("leave=\"zoomOut\"") && !code.contains("fadeOutRight"), "{code}");
+    let code = compile("List.vue", &format!("{script}<template><TransitionGroup name=\"list\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup></template>"));
+    assert!(code.contains("<__TransitionGroup enter=\"fadeInRight\" leave=\"fadeOutRight\""), "{code}");
 }

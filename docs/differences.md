@@ -7,7 +7,7 @@ What nsh-vue leaves out, what changes from Vue in the browser, and its errors. B
 - The Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
-- `<KeepAlive>` around anything but one `<component :is>`, `<Suspense>`, `<Transition>` and `<TransitionGroup>` with CSS classes, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
+- `<KeepAlive>` around anything but one `<component :is>`, `<Transition>` and `<TransitionGroup>` names other than those of Vue's guide (`fade`, `slide-fade`, …) and their `*-class` props, `<Teleport>` to a selector other than `body` and `#id`, and `<Suspense>`'s `timeout`
 - `v-show` on a `<template>`, and `v-html` on a `<Text>` or a `.vue` component (errors)
 - `.self`, `.capture` and `.native` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), a rest or a nested pattern in destructured props (errors), CSS variables and `!important` in a static `style` (errors)
 
@@ -29,7 +29,7 @@ NSH draws native views, not HTML, so a template written for the browser changes 
 Other differences:
 
 - Events carry NSH's payload, not a DOM event: `e.target.value` is `e.value` (`e.text` for `@submit`).
-- There is no `alert` or double press, and `<Transition>` and `<TransitionGroup>` take NSH's motions (`enter="fadeIn"`), not CSS classes.
+- There is no `alert` or double press, and `<Transition>` and `<TransitionGroup>` take NSH's motions (`enter="fadeIn"`), not CSS classes; `name="fade"` and the other names of Vue's guide play the motions their CSS does.
 - A `.js` or `.ts` file that imports from `"vue"` (a store) needs `"resolve": { "alias": { "vue": "nsh-vue" } }` in `nsh.json`; `.vue` files are rewritten without it.
 - A component without `lang="ts"` is JavaScript, and `nsh check` skips it, as Vue does.
 

@@ -13,6 +13,7 @@ import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
 import Kept from "./Kept.vue";
 import Lifecycle from "./Lifecycle.vue";
+import Suspended from "./Suspended.vue";
 import Refs from "./Refs.vue";
 import Updated from "./Updated.vue";
 import Section from "./Section.vue";
@@ -95,7 +96,7 @@ async function reveal() {
       <Attrs />
     </Section>
 
-    <Section title="Teleport" caption="Teleport to body shows its children above the page, unclipped; :disabled keeps them in place.">
+    <Section title="Teleport" caption="Teleport to body shows its children above the page, unclipped; :disabled keeps them in place. to=&quot;#notes&quot; shows them at the end of the View with id=&quot;notes&quot;.">
       <Teleported />
     </Section>
 
@@ -114,6 +115,10 @@ async function reveal() {
     <Section title="Lifecycle and async components" caption="onBeforeMount runs after the setup, onBeforeUpdate as a change reaches the template; defineAsyncComponent loads a component when it first shows; useModel is defineModel from the props.">
       <Lifecycle />
       <Text class="text-sm text-muted-foreground">Heard: {{ heardLifecycle }}</Text>
+    </Section>
+
+    <Section title="Suspense and async setup" caption="A <script setup> that awaits shows once its setup resolves; inject and onMounted still work after the await. Suspense shows its fallback until every async setup below it is ready.">
+      <Suspended />
     </Section>
 
     <Section title="KeepAlive" caption="Each pane stays made while the other shows, with its count; onActivated and onDeactivated hear it show and hide.">
