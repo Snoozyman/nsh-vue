@@ -12,6 +12,8 @@ import { createNavStack, Link, NavStack, type NavStackState, TextView } from "ns
 // ---------------------------------------------------------------- refs ---
 
 const IS_REF = "__v_isRef";
+/** Read on a ref: whether it is a `shallowRef`. */
+const SHALLOW = Symbol("shallow");
 const RAW = Symbol("nsh-vue.raw");
 
 /** A value that can change: read and write it as `.value`. */
@@ -35,6 +37,10 @@ class RefImpl<T> {
   #shallow: boolean;
   /** Moved by `triggerRef`, which its readers read too. */
   #forced = signal(0);
+
+  get [SHALLOW](): boolean {
+    return this.#shallow;
+  }
 
   constructor(value: T, shallow: boolean) {
     this.#shallow = shallow;
@@ -349,24 +355,102 @@ export function computed<T>(source: (() => T) | { get: () => T; set: (value: T) 
 
 /** Stops a watcher. */
 export type WatchStopHandle = () => void;
+/** What `watch` and `watchEffect` return, as in Vue 3.5: call it (or `stop`) to stop, `pause` and `resume` to hold its runs. */
+export interface WatchHandle extends WatchStopHandle {
+  stop: () => void;
+  /** Holds the watcher: changes meanwhile run it once, on `resume`. */
+  pause: () => void;
+  resume: () => void;
+}
 export type OnCleanup = (fn: () => void) => void;
 
-/** Runs `fn` now, and again whenever what it read changes. */
-export function watchEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+/**
+ * When the watcher runs: accepted for Vue's sake, and the same in each
+ * case. NSH runs effects once the change that started them is done (a
+ * batch, a handler) and the views show it, which is Vue's `"post"`.
+ */
+export interface WatchEffectOptions {
+  flush?: "pre" | "post" | "sync";
+}
+
+/** The cleanup function of the watcher running now (its callback, or `watchEffect`'s function). */
+let activeWatcher: OnCleanup | undefined;
+
+/**
+ * Runs `fn` before the watcher running now runs again or stops, as Vue
+ * 3.5's: call it in a `watch` callback or a `watchEffect`, before any
+ * `await`.
+ */
+export function onWatcherCleanup(fn: () => void, failSilently = false): void {
+  if (activeWatcher) activeWatcher(fn);
+  else if (!failSilently) console.warn("onWatcherCleanup() is called outside a watcher, or after an await in one: it does nothing");
+}
+
+/**
+ * One watcher's runs: `run` is called in an effect each time what it read
+ * changed (`resumed` when it is `resume` that runs it), with the cleanup
+ * functions of the run before called first. A paused watcher reads only
+ * its resume signal, and runs once on `resume` if anything changed.
+ */
+function watcher(run: (onCleanup: OnCleanup, resumed: boolean) => void): WatchHandle {
   let stopped = false;
+  let paused = false;
+  let pending = false;
+  const resumes = signal(0);
+  const cleanups: (() => void)[] = [];
+  const runCleanups = () => {
+    for (const fn of cleanups.splice(0)) fn();
+  };
+  const onCleanup: OnCleanup = (fn) => {
+    cleanups.push(fn);
+  };
   effect(() => {
-    if (!stopped) fn(cleanup);
+    resumes();
+    if (stopped) return;
+    if (paused) {
+      pending = true;
+      return;
+    }
+    const resumed = pending;
+    pending = false;
+    runCleanups();
+    cleanup(runCleanups);
+    const outer = activeWatcher;
+    activeWatcher = onCleanup;
+    try {
+      run(onCleanup, resumed);
+    } finally {
+      activeWatcher = outer;
+    }
   });
-  return inScope(() => {
+  const stop = () => {
     stopped = true;
+    runCleanups();
+  };
+  inScope(stop);
+  return Object.assign(() => stop(), {
+    stop,
+    pause: () => {
+      paused = true;
+    },
+    resume: () => {
+      if (!paused) return;
+      paused = false;
+      if (pending) resumes.update((n) => n + 1);
+    },
   });
+}
+
+/** Runs `fn` now, and again whenever what it read changes. */
+export function watchEffect(fn: (onCleanup: OnCleanup) => void, _options?: WatchEffectOptions): WatchHandle {
+  return watcher((onCleanup) => fn(onCleanup));
 }
 
 /**
  * The same as `watchEffect`: NSH runs effects once the views show what
  * changed, which is when Vue's `flush: "post"` runs them.
  */
-export function watchPostEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+export function watchPostEffect(fn: (onCleanup: OnCleanup) => void): WatchHandle {
   return watchEffect(fn);
 }
 
@@ -375,7 +459,7 @@ export function watchPostEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHa
  * effect once the change that started it is done (a batch, a handler), not
  * inside the write itself.
  */
-export function watchSyncEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+export function watchSyncEffect(fn: (onCleanup: OnCleanup) => void): WatchHandle {
   return watchEffect(fn);
 }
 
@@ -488,6 +572,7 @@ export function shallowReadonly<T extends object>(object: T): Readonly<T> {
       (proxy = new Proxy(object, {
         get(target, key, receiver) {
           if (key === READONLY) return true;
+          if (key === SHALLOW) return true;
           if (key === RAW) return toRaw(target);
           return Reflect.get(target, key, receiver);
         },
@@ -505,6 +590,51 @@ export function isProxy(value: unknown): boolean {
   return isReactive(value) || isReadonly(value);
 }
 
+/** Whether `value` is a `shallowRef`, `shallowReactive` or `shallowReadonly`. */
+export function isShallow(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  return shallows.has(value) || !!(value as any)[SHALLOW];
+}
+
+/**
+ * A view of `object` whose refs read and write as plain keys (`state.count`
+ * for a ref `count`), as Vue's `proxyRefs`, and as a template reads a
+ * script's refs. A reactive object is returned as it is: it unwraps already.
+ */
+export function proxyRefs<T extends object>(object: T): ShallowUnwrapRef<T> {
+  if (isReactive(object)) return object as ShallowUnwrapRef<T>;
+  return new Proxy(object, {
+    get: (target, key, receiver) => unref(Reflect.get(target, key, receiver)),
+    set(target, key, value, receiver) {
+      const current = Reflect.get(target, key, receiver);
+      if (isRef(current) && !isRef(value)) {
+        current.value = value;
+        return true;
+      }
+      return Reflect.set(target, key, value, receiver);
+    },
+  }) as ShallowUnwrapRef<T>;
+}
+
+/** A value or a ref of it. */
+export type MaybeRef<T = any> = T | Ref<T>;
+/** A `shallowRef`. */
+export type ShallowRef<T = any> = Ref<T>;
+/** A `computed` with a setter. */
+export type WritableComputedRef<T = any> = Ref<T>;
+/** The value a ref holds, or the type itself. */
+export type UnwrapRef<T> = T extends Ref<infer V> | ComputedRef<infer V> ? V : T;
+/** An object's keys, each unwrapped one level (`proxyRefs`). */
+export type ShallowUnwrapRef<T> = { [K in keyof T]: UnwrapRef<T[K]> };
+/** `toRefs(object)`: a ref for each key. */
+export type ToRefs<T> = { [K in keyof T]: Ref<T[K]> };
+/** `reactive(object)`. */
+export type Reactive<T> = T;
+/** A runtime prop declaration's type, as in Vue: `{ items: Array as PropType<Item[]> }`. */
+export type PropType<T> = (new (...args: any[]) => T & {}) | (() => T) | ((new (...args: any[]) => T & {}) | (() => T))[];
+/** A component: a `.vue` file's default export. */
+export type { Component };
+
 let ids = 0;
 
 /** An id unique in the app, for linking views (`accessibilityLabelledBy`), as Vue's `useId`. */
@@ -512,16 +642,23 @@ export function useId(): string {
   return `v-${ids++}`;
 }
 
-export interface WatchOptions {
+export interface WatchOptions extends WatchEffectOptions {
   /** Call `callback` at once, with the current value. */
   immediate?: boolean;
-  /** Follow every nested key of the value. A reactive object is watched deeply anyway. */
-  deep?: boolean;
+  /**
+   * Follow the nested keys of the value: every one (`true`), or that many
+   * levels down (a number). A reactive object is watched deeply unless
+   * this is `false`, which follows its own keys only.
+   */
+  deep?: boolean | number;
   /** Stop after the first call. */
   once?: boolean;
 }
 
-type WatchSource<T = any> = Ref<T> | ComputedRef<T> | (() => T) | object;
+/** What `watch` follows: a ref, a getter or a reactive object. */
+export type WatchSource<T = any> = Ref<T> | ComputedRef<T> | (() => T) | object;
+/** What `watch` calls: the new value, the one before, and the cleanup of this call. */
+export type WatchCallback<V = any, OV = any> = (value: V, oldValue: OV, onCleanup: OnCleanup) => void;
 
 /**
  * Calls `callback(value, oldValue)` when `source` changes: a ref, a getter,
@@ -531,19 +668,28 @@ export function watch<T = any>(
   source: WatchSource<T> | WatchSource[],
   callback: (value: T, oldValue: T | undefined, onCleanup: OnCleanup) => void,
   options: WatchOptions = {},
-): WatchStopHandle {
+): WatchHandle {
   const read = (s: WatchSource): unknown =>
     isRef(s) ? s.value : typeof s === "function" ? (s as () => unknown)() : s;
   const deepSource = !Array.isArray(source) && !isRef(source) && typeof source === "object";
   const getter = Array.isArray(source) ? () => source.map(read) : () => read(source as WatchSource);
-  const deep = options.deep || deepSource;
+  const depth =
+    options.deep === true ? Infinity
+    : typeof options.deep === "number" ? options.deep
+    : deepSource ? (options.deep === false ? 1 : Infinity)
+    : 0;
   let first = true;
-  let stopped = false;
   let old: unknown;
-  effect(() => {
-    if (stopped) return;
+  const changed = (value: unknown) =>
+    depth > 0 ||
+    (Array.isArray(source) && Array.isArray(value) && Array.isArray(old)
+      ? value.some((v, i) => !Object.is(v, (old as unknown[])[i]))
+      : !Object.is(value, old));
+  let done = false;
+  let handle: WatchHandle | undefined = undefined;
+  handle = watcher((onCleanup, resumed) => {
     const value = getter();
-    if (deep) traverse(value, new Set());
+    if (depth > 0) traverse(value, new Set(), depth);
     untracked(() => {
       if (first) {
         first = false;
@@ -551,26 +697,30 @@ export function watch<T = any>(
           old = value;
           return;
         }
+      } else if (resumed && !changed(value)) {
+        return;
       }
-      callback(value as T, old as T | undefined, cleanup);
+      callback(value as T, old as T | undefined, onCleanup);
       old = value;
-      if (options.once) stopped = true;
+      if (options.once) {
+        done = true;
+        handle?.stop();
+      }
     });
   });
-  return inScope(() => {
-    stopped = true;
-  });
+  if (done) handle.stop();
+  return handle;
 }
 
-/** Reads every nested key of `value`, so the effect reading it follows them. */
-function traverse(value: unknown, seen: Set<unknown>) {
-  if (typeof value !== "object" || value === null || seen.has(value)) return;
+/** Reads the nested keys of `value`, `depth` levels down, so the effect reading it follows them. */
+function traverse(value: unknown, seen: Set<unknown>, depth: number) {
+  if (depth <= 0 || typeof value !== "object" || value === null || seen.has(value)) return;
   seen.add(value);
-  if (isRef(value)) return traverse(value.value, seen);
+  if (isRef(value)) return traverse(value.value, seen, depth);
   if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) traverse(value[i], seen);
+    for (let i = 0; i < value.length; i++) traverse(value[i], seen, depth - 1);
   } else {
-    for (const key of Object.keys(value)) traverse((value as any)[key], seen);
+    for (const key of Object.keys(value)) traverse((value as any)[key], seen, depth - 1);
   }
 }
 

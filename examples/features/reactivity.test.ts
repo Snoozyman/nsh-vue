@@ -1,5 +1,8 @@
 import { expect, test } from "nsh/test";
-import { computed, customRef, effectScope, getCurrentScope, isProxy, isReactive, isReadonly, markRaw, onScopeDispose, reactive, readonly, shallowReactive, shallowReadonly, shallowRef, triggerRef, useId } from "nsh-vue";
+import { computed, customRef, effectScope, getCurrentScope, isProxy, isReactive, isReadonly, isShallow, markRaw, onScopeDispose, onWatcherCleanup, proxyRefs, reactive, readonly, ref, shallowReactive, shallowReadonly, shallowRef, triggerRef, useId, watch, watchEffect } from "nsh-vue";
+
+/** Lets the effects that are due run. */
+const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test("readonly reads the object as it changes, and writes nothing", () => {
   const state = reactive({ n: 1, inner: { m: 2 } });
@@ -105,4 +108,71 @@ test("effectScope runs its onScopeDispose callbacks when stopped, nested scopes 
 
 test("useId gives a new id each call", () => {
   expect(useId()).not.toBe(useId());
+});
+
+test("a paused watcher runs once on resume if its source changed, and not at all if not", async () => {
+  const n = ref(0);
+  const seen: string[] = [];
+  const handle = watch(n, (value, old) => seen.push(`${old}->${value}`));
+  await tick();
+  handle.pause();
+  n.value = 1;
+  n.value = 2;
+  await tick();
+  expect(seen).toEqual([]);
+  handle.resume();
+  await tick();
+  expect(seen).toEqual(["0->2"]);
+  handle.pause();
+  handle.resume();
+  await tick();
+  expect(seen).toEqual(["0->2"]);
+  handle();
+  n.value = 3;
+  await tick();
+  expect(seen).toEqual(["0->2"]);
+});
+
+test("onWatcherCleanup runs before the next call and when the watcher stops", async () => {
+  const n = ref(0);
+  const log: string[] = [];
+  const stop = watchEffect(() => {
+    const v = n.value;
+    log.push(`run ${v}`);
+    onWatcherCleanup(() => log.push(`clean ${v}`));
+  });
+  await tick();
+  n.value = 1;
+  await tick();
+  stop();
+  expect(log).toEqual(["run 0", "clean 0", "run 1", "clean 1"]);
+});
+
+test("deep as a number follows that many levels; deep: false a reactive object's own keys", async () => {
+  const state = reactive({ a: { b: { c: 1 } }, top: 1 });
+  const levels: string[] = [];
+  watch(() => state, () => levels.push("1 level"), { deep: 1 });
+  watch(() => state, () => levels.push("3 levels"), { deep: 3 });
+  watch(state, () => levels.push("own keys"), { deep: false });
+  await tick();
+  state.a.b.c = 2;
+  await tick();
+  expect(levels).toEqual(["3 levels"]);
+  state.top = 2;
+  await tick();
+  expect(levels.sort()).toEqual(["1 level", "3 levels", "3 levels", "own keys"]);
+});
+
+test("isShallow and proxyRefs", () => {
+  expect(isShallow(shallowRef(1))).toBe(true);
+  expect(isShallow(ref(1))).toBe(false);
+  expect(isShallow(shallowReactive({}))).toBe(true);
+  expect(isShallow(shallowReadonly({}))).toBe(true);
+  expect(isShallow(reactive({}))).toBe(false);
+  const count = ref(1);
+  const state = proxyRefs({ count, label: "x" });
+  expect(state.count).toBe(1);
+  state.count = 5;
+  expect(count.value).toBe(5);
+  expect(state.label).toBe("x");
 });

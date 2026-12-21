@@ -9,10 +9,12 @@ Exported by `nsh-vue`:
 - `ref`, `shallowRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`, `triggerRef` (runs a `shallowRef`'s readers again after its contents changed)
 - `customRef((track, trigger) => ({ get, set }))`: a ref whose reads and writes are yours (a debounced ref)
 - `reactive`, `isReactive`, `toRaw`, `shallowReactive` (its own keys only), `markRaw` (never made reactive)
-- `readonly` (reads the object as it changes, nested objects too; a write warns and changes nothing), `shallowReadonly` (its own keys only), `isReadonly`, `isProxy`
+- `readonly` (reads the object as it changes, nested objects too; a write warns and changes nothing), `shallowReadonly` (its own keys only), `isReadonly`, `isProxy`, `isShallow`
+- `proxyRefs(object)`: its refs read and write as plain keys, as the template reads a script's refs
 - `computed` (a getter, or `{ get, set }`)
-- `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
-- `watchEffect` (returns a stop function). `watchPostEffect` is the same: NSH runs effects once the views show what changed, as `flush: "post"` does. `watchSyncEffect` is also the same: NSH runs an effect when the change that started it is done (a handler, a `batch`), not inside the write itself as `flush: "sync"` does.
+- `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `once` and `deep`: `true`, or a number of levels; on a reactive object, watched deeply anyway, `deep: false` follows its own keys only)
+- `watch` and `watchEffect` return Vue 3.5's handle: call it, or its `stop`, to stop; `pause()` holds the watcher, and `resume()` runs it once if its source changed meanwhile. A stopped watcher runs its cleanups. `onWatcherCleanup(fn)` in a callback (before any `await`) runs `fn` before the next call or when the watcher stops, as the callback's `onCleanup` does. The option `flush` is accepted and changes nothing: see `watchPostEffect`.
+- `watchEffect`. `watchPostEffect` is the same: NSH runs effects once the views show what changed, as `flush: "post"` does. `watchSyncEffect` is also the same: NSH runs an effect when the change that started it is done (a handler, a `batch`), not inside the write itself as `flush: "sync"` does.
 - `effectScope()` (`run`, `stop`, `active`), `getCurrentScope`, `onScopeDispose`: the watchers made in `run` stop together, and the `onScopeDispose` callbacks run. A stopped watcher no longer runs; its effect stays until its component goes away. `onScopeDispose` in a setup, outside a scope, runs when the component goes away.
 - `onBeforeMount` (after the setup, before the views are made), `onMounted`, `onUnmounted`, `onBeforeUnmount`
 - `onBeforeUpdate`: as a change reaches the template, before the views show it, once per turn, with the state already changed. Like `onUpdated` (below), the component's own script imports it.
@@ -22,7 +24,9 @@ Exported by `nsh-vue`:
 - `nextTick` (a promise, or `nextTick(fn)`): NSH applies each write to the views at once, so after `open.value = true; await nextTick()` the `v-if` branch is made and its refs are set
 - `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`, `useModel(props, "name")` (`defineModel`'s ref from the props), `useId` (an id unique in the app)
 - `defineAsyncComponent(() => import("./Chart.vue"))`, or `{ loader, loadingComponent, errorComponent, delay, timeout }`: the component loads the first time it shows, nothing (or `loadingComponent`, after `delay`, 200 ms) until then. Without an `errorComponent`, a failed load goes to `onErrorCaptured`. `import("./X.vue")` reads the compiled file, as a static import does.
-- Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`, `InjectionKey`, `Slots`, `EffectScope`, `AsyncComponentOptions`
+- Types: `Ref`, `ShallowRef`, `ComputedRef`, `WritableComputedRef`, `MaybeRef`, `MaybeRefOrGetter`, `UnwrapRef`, `ShallowUnwrapRef`, `ToRefs`, `Reactive`, `WatchOptions`, `WatchEffectOptions`, `WatchHandle`, `WatchSource`, `WatchCallback`, `PropType`, `Component`, `InjectionKey`, `Slots`, `EffectScope`, `AsyncComponentOptions`
+
+Vue's other script API is an error that says what to use instead: `getCurrentInstance` (an nsh-vue component has no instance), `onRenderTracked` and `onRenderTriggered` (NSH does not render a component as a whole), the server-render and hydration API, `useCssModule` and `useCssVars` (no `<style>`), custom elements, `h` and `resolveComponent`, and the low-level `effect`.
 
 `import { ref } from "vue"` is also accepted in `.vue` files and rewritten to `nsh-vue`.
 

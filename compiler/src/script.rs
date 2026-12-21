@@ -255,6 +255,19 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "WatchOptions",
     "WatchStopHandle",
     "AsyncComponentOptions",
+    "Component",
+    "MaybeRef",
+    "PropType",
+    "Reactive",
+    "ShallowRef",
+    "ShallowUnwrapRef",
+    "ToRefs",
+    "UnwrapRef",
+    "WatchCallback",
+    "WatchEffectOptions",
+    "WatchHandle",
+    "WatchSource",
+    "WritableComputedRef",
     "EffectScope",
     "StoreApi",
     "StoreDefinition",
@@ -270,6 +283,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "isProxy",
     "isReactive",
     "isReadonly",
+    "isShallow",
     "isRef",
     "markRaw",
     "nextTick",
@@ -283,7 +297,9 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "onScopeDispose",
     "onUnmounted",
     "onUpdated",
+    "onWatcherCleanup",
     "provide",
+    "proxyRefs",
     "reactive",
     "readonly",
     "ref",
@@ -316,6 +332,29 @@ fn missing_hint(name: &str) -> &'static str {
     match name {
         "h" | "defineComponent" | "createApp" => {
             ": write the component as a .vue file, and the app as App.vue"
+        }
+        "resolveComponent" | "resolveDynamicComponent" => {
+            ": import the component, or name it in `<component :is>` in the template"
+        }
+        "Transition" | "TransitionGroup" | "KeepAlive" | "Teleport" => {
+            ": write it as a tag in the template, which knows it without an import"
+        }
+        "getCurrentInstance" => {
+            ": an nsh-vue component has no instance; read its props, `useAttrs()`, `useSlots()` or `inject()`"
+        }
+        "onRenderTracked" | "onRenderTriggered" => {
+            ": NSH does not render a component as a whole; follow the values with `watch` or `watchEffect`"
+        }
+        "onServerPrefetch" | "createSSRApp" | "useSSRContext" | "hydrateOnIdle" | "hydrateOnVisible"
+        | "hydrateOnMediaQuery" | "hydrateOnInteraction" => {
+            ": an NSH app renders on the device, with no server render to hydrate"
+        }
+        "useCssModule" | "useCssVars" => ": there is no <style>; use classes and `:style`",
+        "defineCustomElement" | "useHost" | "useShadowRoot" => {
+            ": NSH has no custom elements or shadow DOM; write a .vue component"
+        }
+        "effect" | "stop" | "ReactiveEffect" | "getCurrentWatcher" => {
+            ": use `watchEffect`, whose handle stops, pauses and resumes it"
         }
         _ => "",
     }
@@ -1221,14 +1260,20 @@ mod tests {
         let runtime = include_str!("../../runtime/index.ts");
         let mut exported: Vec<&str> = runtime
             .lines()
-            .filter_map(|l| {
-                let rest = l.strip_prefix("export ")?;
+            .flat_map(|l| {
+                let Some(rest) = l.strip_prefix("export ") else {
+                    return Vec::new();
+                };
                 let rest = rest.strip_prefix("declare ").unwrap_or(rest);
-                let (_, rest) = rest.split_once(' ')?;
-                let name = rest
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                    .next()?;
-                (!name.starts_with("__")).then_some(name)
+                let Some((_, rest)) = rest.split_once(' ') else {
+                    return Vec::new();
+                };
+                // `export type { Component };`: the names it re-exports.
+                let names: Vec<&str> = match rest.strip_prefix('{') {
+                    Some(list) => list.split('}').next().unwrap_or("").split(',').map(str::trim).collect(),
+                    None => rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).take(1).collect(),
+                };
+                names.into_iter().filter(|n| !n.is_empty() && !n.starts_with("__")).collect()
             })
             .collect();
         exported.sort_unstable();
@@ -1241,11 +1286,15 @@ mod tests {
     #[test]
     fn what_nsh_vue_does_not_have_is_an_error() {
         let errors =
-            read_setup("\nimport { ref, onServerPrefetch, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
+            read_setup("\nimport { ref, onServerPrefetch, version, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
                 .unwrap_err();
         let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert!(
-            messages.contains(&"`onServerPrefetch` is Vue's, and nsh-vue does not have it"),
+            messages.contains(&"`version` is Vue's, and nsh-vue does not have it"),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(&"`onServerPrefetch` is Vue's, and nsh-vue does not have it: an NSH app renders on the device, with no server render to hydrate"),
             "{messages:?}"
         );
         assert!(
@@ -1260,7 +1309,7 @@ mod tests {
                 .any(|m| m.starts_with("defineExpose() is not supported")),
             "{messages:?}"
         );
-        assert_eq!(errors.len(), 3, "{messages:?}");
+        assert_eq!(errors.len(), 4, "{messages:?}");
     }
 
     #[test]
