@@ -176,10 +176,10 @@ fn unsupported_input_is_refused() {
 #[test]
 fn errors_name_the_line_and_column() {
     let errors = refuse(
-        "<script setup>\nimport { View } from 'nsh'\n</script>\n<template>\n  <View v-html=\"x\" />\n</template>\n",
+        "<script setup>\nimport { View } from 'nsh'\n</script>\n<template>\n  <View v-cloak />\n</template>\n",
     );
     assert!(
-        errors.starts_with("Bad.vue:5:9: v-html is not supported"),
+        errors.starts_with("Bad.vue:5:9: v-cloak is not supported"),
         "{errors}"
     );
 }
@@ -767,4 +767,73 @@ fn on_updated_watches_the_template_of_the_component_that_imports_it() {
         "<script setup>\nimport { Text } from 'nsh'\nimport { ref } from 'vue'\nconst n = ref(0)\n</script>\n<template><Text>{{ n }}</Text></template>",
     );
     assert!(!plain.contains("__updated") && !plain.contains("__updates"), "{plain}");
+}
+
+#[test]
+fn template_refs_by_key_and_in_v_for_rows() {
+    let code = compile(
+        "Refs.vue",
+        "<script setup lang=\"ts\">\nimport { Input, View } from \"nsh\"\nimport { ref, useTemplateRef } from \"vue\"\nconst field = useTemplateRef(\"name-field\")\nconst rows = useTemplateRef(\"rows\")\nconst items = ref([1, 2])\n</script>\n<template><View><Input ref=\"name-field\" /><View v-for=\"i in items\" :key=\"i\" ref=\"rows\" /></View></template>\n",
+    );
+    // The key names the ref useTemplateRef made, whatever the ref's own name.
+    assert!(code.contains("ref={(el) => (field.value = el)}"), "{code}");
+    // In a v-for row, every row's element, in an array.
+    assert!(code.contains("ref={(el) => __refInFor(rows, el)}"), "{code}");
+    assert!(code.contains("__refInFor"));
+}
+
+#[test]
+fn a_template_ref_with_nothing_to_fill_is_an_error() {
+    let source = "<script setup>\nimport { View } from \"nsh\"\n</script>\n<template><View ref=\"box\" /></template>\n";
+    let errors = nsh_vue::compile(source, "Box.vue").unwrap_err();
+    let shown = nsh_vue::render(source, "Box.vue", &errors);
+    assert!(shown.contains("useTemplateRef(\"box\")"), "{shown}");
+}
+
+#[test]
+fn keep_alive_keeps_the_components_of_one_component_is() {
+    let code = compile(
+        "Tabs.vue",
+        "<script setup>\nimport { shallowRef } from \"vue\"\nimport A from \"./A.vue\"\nconst current = shallowRef(A)\n</script>\n<template><KeepAlive include=\"A,B\" :max=\"2\">\n  <component :is=\"current\" label=\"x\" />\n</KeepAlive></template>\n",
+    );
+    assert!(code.contains("<__KeepAlive is={current.value} label={\"x\"} include={\"A,B\"} max={2} />"), "{code}");
+    assert!(code.contains("__KeepAlive"));
+}
+
+#[test]
+fn keep_alive_takes_only_a_component_is() {
+    for (template, expected) in [
+        ("<KeepAlive><View /></KeepAlive>", "keeps the components of one <component :is>"),
+        ("<KeepAlive><component :is=\"a\" /><component :is=\"b\" /></KeepAlive>", "keeps the components of one <component :is>"),
+        ("<KeepAlive name=\"x\"><component :is=\"a\" /></KeepAlive>", "not `name`"),
+    ] {
+        let source = format!("<script setup>\nimport {{ View }} from \"nsh\"\nconst a = 1\nconst b = 2\n</script>\n<template>{template}</template>\n");
+        let errors = nsh_vue::compile(&source, "K.vue").unwrap_err();
+        let shown = nsh_vue::render(&source, "K.vue", &errors);
+        assert!(shown.contains(expected), "{template}: {shown}");
+    }
+}
+
+#[test]
+fn v_html_shows_the_html_in_a_text_view() {
+    let code = compile(
+        "Doc.vue",
+        "<script setup>\nimport { View } from \"nsh\"\nconst html = \"<p>hi</p>\"\n</script>\n<template><View><View class=\"p-2\" v-html=\"html\" /></View></template>\n",
+    );
+    assert!(code.contains("<View class=\"p-2\"><__Html html={html} /></View>"), "{code}");
+    assert!(code.contains("__Html"));
+}
+
+#[test]
+fn v_html_takes_an_element_with_nothing_in_it() {
+    for (template, expected) in [
+        ("<View v-html=\"h\"><Text>x</Text></View>", "replaces the element's content"),
+        ("<Text v-html=\"h\" />", "v-html on a <Text>"),
+        ("<View v-html:x=\"h\" />", "takes no argument or modifier"),
+    ] {
+        let source = format!("<script setup>\nimport {{ Text, View }} from \"nsh\"\nconst h = \"\"\n</script>\n<template>{template}</template>\n");
+        let errors = nsh_vue::compile(&source, "H.vue").unwrap_err();
+        let shown = nsh_vue::render(&source, "H.vue", &errors);
+        assert!(shown.contains(expected), "{template}: {shown}");
+    }
 }

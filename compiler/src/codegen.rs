@@ -163,6 +163,11 @@ struct Gen {
     /// The value being written is a prop of a .vue component, the child's to
     /// show: no update of this component's (`onUpdated`).
     component_prop: bool,
+    /// The refs `useTemplateRef("key")` makes, by key.
+    template_refs: HashMap<String, String>,
+    /// How many `v-for` rows the element being written is in: a `ref` there
+    /// collects the rows' elements in an array, as in Vue.
+    in_rows: usize,
 }
 
 /// The type of the component's props, as the parent's TSX checks them:
@@ -280,6 +285,8 @@ pub(crate) fn generate(
         spreads_attrs: false,
         updated: setup.uses_updated,
         component_prop: false,
+        template_refs: setup.template_refs.clone(),
+        in_rows: 0,
     };
     let units = g.units(&nodes);
     // The element the parent's attributes fall through to, as in Vue: the
@@ -356,6 +363,8 @@ pub(crate) fn generate(
             script::RUNTIME
         ));
     }
+    // Its name, which `<KeepAlive include>` reads, kept from a minifier.
+    out.push(&format!("\n{name}.__name = {name:?};"));
     out.push(&format!(
         "\nexport default function {name}(__props: {}) {{\n",
         props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits, root_tag.as_deref())
@@ -813,6 +822,7 @@ impl Gen {
             self.locals.push((index.to_owned(), Local::Accessor));
         }
         let inner = format!("{indent}  ");
+        self.in_rows += 1;
         if e.tag == "template" {
             let units = self.units(&e.children);
             self.expression(&units, &inner);
@@ -823,6 +833,7 @@ impl Gen {
         } else {
             self.element_inner(e, true, &inner);
         }
+        self.in_rows -= 1;
         self.locals.truncate(before);
         self.out.push(if group.is_some() { ")}</__TransitionGroup>" } else { ")}</Each>" });
     }
@@ -931,7 +942,10 @@ impl Gen {
             "router-link" | "routerlink" if !self.bindings.contains_key("RouterLink") => {
                 return self.router_tag(e, "__RouterLink", in_for, indent);
             }
-            "keep-alive" | "keepalive" | "suspense" => {
+            "keep-alive" | "keepalive" if !self.bindings.contains_key("KeepAlive") => {
+                return self.keep_alive(e, in_for, indent);
+            }
+            "suspense" => {
                 return self.error(e.offset, format!("<{}> is not supported by nsh-vue", e.tag));
             }
             _ => {}
@@ -939,7 +953,7 @@ impl Gen {
         // The runtime's own tags (`__Dynamic`) keep their name.
         let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__Teleport" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
+        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__KeepAlive" | "__Teleport" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -965,6 +979,8 @@ impl Gen {
         let mut text_child: Option<Expr> = None;
         let mut slot_params: Option<(&template::Attr, Option<&str>)> = None;
         let mut show: Option<Expr> = None;
+        // `v-html`: the HTML as the element's content, in NSH's `TextView`.
+        let mut html: Option<(Expr, usize)> = None;
         let mut root_style: Option<Expr> = None;
         // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
         // checkbox, whether an array holds the value; a radio, whether the
@@ -1137,10 +1153,19 @@ impl Gen {
                 Some(("show", None, _)) => show = self.attr_expr_at(attr, Mode::Value),
                 // Read by `element_inner`.
                 Some(("once" | "memo", None, m)) if m.is_empty() => {}
+                Some(("html", None, modifiers)) if modifiers.is_empty() => {
+                    if vue_component {
+                        self.error(attr.name_offset, "v-html on a .vue component is not supported: put it on a <View> in the component");
+                    } else if tag == "Text" {
+                        self.error(attr.name_offset, "v-html on a <Text> is not supported: the HTML is blocks of text of its own; put v-html on a <View>");
+                    } else if let Some(value) = self.attr_expr_at(attr, Mode::Value) {
+                        html = Some((value, attr.name_offset));
+                    }
+                }
                 Some((kind @ ("show" | "html" | "once" | "memo" | "pre" | "cloak"), _, _)) => {
                     let hint = match kind {
                         "show" => ": v-show takes no argument or modifier",
-                        "html" => ": NSH has no HTML; show rich text with TextView",
+                        "html" => ": v-html takes no argument or modifier",
                         _ => "",
                     };
                     self.error(attr.name_offset, format!("v-{kind} is not supported{hint}"));
@@ -1229,6 +1254,17 @@ impl Gen {
                 }
                 self.out.push(")}");
             }
+        }
+        if let Some((value, at)) = html {
+            // As in Vue, the HTML replaces what the element holds.
+            if e.children.iter().any(|n| !matches!(n, Node::Text { text, .. } if text.trim().is_empty())) {
+                return self.error(at, "v-html replaces the element's content: give the element none");
+            }
+            self.helpers.insert("__Html");
+            self.out.push("><__Html html={");
+            self.out.expression(&value);
+            self.out.push(&format!("}} /></{tag}>"));
+            return;
         }
         // Named slots: `<template #header>` children become props.
         let mut default_children: Vec<&Node> = Vec::new();
@@ -1602,6 +1638,55 @@ impl Gen {
         self.element_body(&element, in_for, indent);
     }
 
+    /// `<KeepAlive>` around `<component :is="current">`: the runtime's
+    /// `__KeepAlive`, which keeps each component it showed made (hidden while
+    /// another shows), as `include`, `exclude` and `max` say.
+    fn keep_alive(&mut self, e: &Element, in_for: bool, indent: &str) {
+        const ONE: &str = "<KeepAlive> keeps the components of one <component :is>: `<KeepAlive><component :is=\"current\" /></KeepAlive>`";
+        let mut options = Vec::new();
+        for attr in &e.attrs {
+            let name = match attr.split() {
+                Some(("bind", Some(arg), _)) => arg,
+                None => attr.name.as_str(),
+                Some(_) => {
+                    return self.error(attr.name_offset, "<KeepAlive> takes `include`, `exclude` and `max`");
+                }
+            };
+            if !matches!(name, "include" | "exclude" | "max") {
+                return self.error(
+                    attr.name_offset,
+                    format!("<KeepAlive> takes `include`, `exclude` and `max`, not `{name}`"),
+                );
+            }
+            options.push(attr.clone());
+        }
+        let mut inner = e.children.iter().filter(|n| match n {
+            Node::Text { text, .. } => !text.trim().is_empty(),
+            Node::Element(_) | Node::Interpolation { .. } => true,
+        });
+        let child = match (inner.next(), inner.next()) {
+            (Some(Node::Element(child)), None)
+                if child.tag.eq_ignore_ascii_case("component")
+                    && !self.bindings.contains_key("Component") =>
+            {
+                child
+            }
+            _ => return self.error(e.offset, ONE),
+        };
+        let bound = child
+            .attrs
+            .iter()
+            .any(|a| matches!(a.split(), Some(("bind", Some("is"), _))));
+        if !bound || child.directive("if").is_some() || child.directive("for").is_some() {
+            return self.error(child.offset, ONE);
+        }
+        let mut element = child.clone();
+        element.tag = "__KeepAlive".to_owned();
+        element.attrs.extend(options);
+        self.helpers.insert("__KeepAlive");
+        self.element_body(&element, in_for, indent);
+    }
+
     /// A slot's content as a prop's value: a function of the slot's
     /// parameters when it has some (`#default="row"`), else the content.
     fn slot_function(&mut self, attr: &template::Attr, children: &[Node], indent: &str) {
@@ -1704,17 +1789,26 @@ impl Gen {
 
     /// `ref="name"`: the element's NSH ref into the script's ref `name`.
     fn template_ref(&mut self, attr: &template::Attr) {
-        let Some(name) = attr.value.as_deref().map(str::trim) else {
+        let Some(key) = attr.value.as_deref().map(str::trim) else {
             return self.error(attr.name_offset, "`ref` names a ref of the script");
         };
-        match self.bindings.get(name) {
+        // `useTemplateRef("key")` first, as in Vue, then a ref of that name.
+        let name = self.template_refs.get(key).cloned().unwrap_or_else(|| key.to_owned());
+        match self.bindings.get(&name) {
+            // In a `v-for` row, the rows' elements, in an array.
+            Some(Kind::Ref) if self.in_rows > 0 => {
+                self.helpers.insert("__refInFor");
+                self.out.push(&format!(" ref={{(el) => __refInFor({name}, el)}}"));
+            }
             Some(Kind::Ref) => self
                 .out
                 .push(&format!(" ref={{(el) => ({name}.value = el)}}")),
             Some(_) => self.out.push(&format!(" ref={{{name}}}")),
             None => self.error(
                 attr.value_offset,
-                format!("`ref=\"{name}\"`: declare `const {name} = ref()` in <script setup>"),
+                format!(
+                    "`ref=\"{key}\"`: declare `const {key} = useTemplateRef(\"{key}\")` (or `ref()`) in <script setup>"
+                ),
             ),
         }
     }

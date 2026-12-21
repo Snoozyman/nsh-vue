@@ -11,6 +11,8 @@ import Dynamic from "./Dynamic.vue";
 import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
+import Kept from "./Kept.vue";
+import Refs from "./Refs.vue";
 import Updated from "./Updated.vue";
 import Section from "./Section.vue";
 import Errors from "./Errors.vue";
@@ -95,6 +97,14 @@ async function reveal() {
 
     <Section title="Transition and TransitionGroup" caption="NSH's native motions as elements enter and leave. A leaving element stays until its motion ends; list rows slide to their new places.">
       <Moving />
+    </Section>
+
+    <Section title="KeepAlive" caption="Each pane stays made while the other shows, with its count; onActivated and onDeactivated hear it show and hide.">
+      <Kept />
+    </Section>
+
+    <Section title="Template refs" caption="useTemplateRef ties a ref to its key in the template; in a v-for row, the ref holds every row's element.">
+      <Refs />
     </Section>
 
     <Section title="onUpdated" caption="Runs after the component shows a change: once per turn, however many values changed, and not on the first render.">

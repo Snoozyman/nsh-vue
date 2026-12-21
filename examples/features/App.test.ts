@@ -346,3 +346,67 @@ test("onUpdated stops a hook that keeps updating its own template, after 100 in 
     "Caught: nsh-vue: onUpdated changed what its own template shows 100 times in a row: a hook that writes state its component shows updates it again",
   );
 });
+
+test("useTemplateRef finds its element by key, and a ref in a v-for row holds every row's", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.press("Check the refs");
+  await app.waitFor("Refs: field, 2 rows");
+  await app.press("Add a row");
+  await app.press("Check the refs");
+  await app.waitFor("Refs: field, 3 rows");
+  await app.press("Remove a row");
+  await app.press("Remove a row");
+  await app.press("Check the refs");
+  await app.waitFor("Refs: field, 1 rows");
+});
+
+test("KeepAlive keeps a pane's state while the other shows, and tells it when it shows and hides", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Activations: Apples on");
+  await app.press("Add to Apples");
+  await app.press("Add to Apples");
+  await app.waitFor("Apples: 2");
+  await app.press("Show pears");
+  await app.waitFor("Pears: 0");
+  if (app.shows("Apples: 2")) throw new Error("the hidden pane still shows");
+  await app.press("Add to Pears");
+  await app.press("Show apples");
+  await app.waitFor("Apples: 2");
+  await app.press("Show pears");
+  await app.waitFor("Pears: 1");
+  await app.waitFor("Activations: Apples on, Apples off, Pears on, Pears off, Apples on, Apples off, Pears on");
+});
+
+/** The KeepAlive demo alone, with `props` passed on to its <KeepAlive>. */
+const kept = (props: Record<string, unknown>) =>
+  open("./.nsh-vue/mount.tsx", { host: { params: { component: "Kept", props } } });
+
+test("KeepAlive's exclude makes the component again, and tells it nothing", async () => {
+  const app = await kept({ exclude: "KeptPears" });
+  await app.press("Show pears");
+  await app.press("Add to Pears");
+  await app.waitFor("Pears: 1");
+  await app.press("Show apples");
+  await app.press("Add to Apples");
+  await app.press("Show pears");
+  await app.waitFor("Pears: 0");
+  await app.press("Show apples");
+  await app.waitFor("Apples: 1");
+  await app.waitFor("Activations: Apples on, Apples off, Apples on, Apples off, Apples on");
+});
+
+test("KeepAlive's include keeps only the components it names", async () => {
+  const app = await kept({ include: "KeptPears" });
+  await app.press("Add to Apples");
+  await app.press("Show pears");
+  await app.press("Show apples");
+  await app.waitFor("Apples: 0");
+});
+
+test("KeepAlive's max drops the component shown longest ago", async () => {
+  const app = await kept({ max: 1 });
+  await app.press("Add to Apples");
+  await app.press("Show pears");
+  await app.press("Show apples");
+  await app.waitFor("Apples: 0");
+});

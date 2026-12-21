@@ -6,8 +6,8 @@
 // graph, so a `.value` read in a template is an NSH binding, `computed` is
 // NSH's, and effects are disposed with the component that made them.
 
-import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, host, LayoutAnimation, type LayoutAnimationConfig, type Motion, type MotionName, type MotionSpec, mount, Overlay, reduceMotion, type Signal, signal, split, Storage, untracked, UrlScheme } from "nsh";
-import { createNavStack, Link, NavStack, type NavStackState } from "nsh/base";
+import { batch, cleanup, type Component, computed as nshComputed, context, createMotion, effect, ErrorBoundary, host, LayoutAnimation, type LayoutAnimationConfig, type Motion, type MotionName, type MotionSpec, mount, Overlay, reduceMotion, type Signal, signal, split, Storage, untracked, UrlScheme, View } from "nsh";
+import { createNavStack, Link, NavStack, type NavStackState, TextView } from "nsh/base";
 
 // ---------------------------------------------------------------- refs ---
 
@@ -60,6 +60,25 @@ export function shallowRef<T>(value: T): Ref<T>;
 export function shallowRef<T = any>(): Ref<T | undefined>;
 export function shallowRef(value?: unknown): Ref {
   return isRef(value) ? value : (new RefImpl(value, true) as Ref);
+}
+
+/**
+ * The element of the template's `ref="key"`, once it is made (`null` before):
+ * the node NSH gives a ref (`input.value?.focus()`). In a `v-for` row, the
+ * rows' elements, in an array. The compiler ties the key to this ref.
+ */
+export function useTemplateRef<T = any>(_key: string): Ref<T | null> {
+  return shallowRef<T | null>(null);
+}
+
+/** `ref` on an element of a `v-for` row: the rows' elements, in an array, each taken out with its row. */
+export function __refInFor(target: Ref<unknown>, el: unknown): void {
+  const list = Array.isArray(target.value) ? (target.value as unknown[]) : [];
+  target.value = [...list, el];
+  cleanup(() => {
+    const now = target.value;
+    if (Array.isArray(now)) target.value = now.filter((x) => x !== el);
+  });
 }
 
 export function isRef<T>(value: Ref<T> | unknown): value is Ref<T> {
@@ -857,6 +876,129 @@ export function __Dynamic(props: { is: Component<any> | null | undefined | false
     }
     return untracked(() => is(rest));
   };
+}
+
+/**
+ * `v-html="html"`: the HTML as NSH's `TextView` shows it, native text in
+ * blocks (headings, paragraphs, lists, links, tables), as a reader shows a
+ * page: no CSS and no scripts. Nothing in it runs.
+ */
+export function __Html(props: { html: unknown }): ReturnType<Component> {
+  return TextView({
+    get html() {
+      const html = props.html;
+      return html == null ? "" : String(html);
+    },
+  });
+}
+
+/** Whether the components below a `<KeepAlive>` show: what `onActivated` and `onDeactivated` follow. */
+const KEPT = Symbol("nsh-vue.keepAlive");
+
+/** Component names, as `<KeepAlive>`'s `include` and `exclude` take them. */
+type KeepPattern = string | RegExp | (string | RegExp)[];
+
+function matches(is: Component<any>, pattern: KeepPattern | undefined): boolean {
+  if (pattern === undefined) return false;
+  const name: string = (is as { __name?: string }).__name ?? is.name;
+  const list = Array.isArray(pattern) ? pattern : typeof pattern === "string" ? pattern.split(",").map((p) => p.trim()) : [pattern];
+  return list.some((p) => (typeof p === "string" ? p === name : p.test(name)));
+}
+
+interface KeptRow {
+  is: Component<any>;
+  active: Signal<boolean>;
+}
+
+/**
+ * `<KeepAlive><component :is="current" /></KeepAlive>`: each component it
+ * shows stays made when another takes its place, hidden until it shows again,
+ * with its state; `include` and `exclude` pick them by name (a file's
+ * component is named after the file), `max` keeps that many, dropping the one
+ * shown longest ago. Each sits in a view of its own, which grows as a `flex-1`
+ * child would.
+ */
+export function __KeepAlive(props: {
+  is: Component<any> | null | undefined | false;
+  include?: KeepPattern;
+  exclude?: KeepPattern;
+  max?: number | string;
+  [prop: string]: any;
+}): ReturnType<Component> {
+  const [, rest] = split(props, ["is", "include", "exclude", "max"]);
+  const rows = signal<KeptRow[]>([]);
+  const parent = untracked(() => Provided());
+  effect(() => {
+    const is = props.is;
+    const { include, exclude } = props;
+    const max = Number(props.max ?? 0);
+    untracked(() => {
+      if (is && typeof is !== "function") {
+        throw new Error(`nsh-vue: <component :is> takes a component, not ${JSON.stringify(is)}: import it and bind it, :is="Row"`);
+      }
+      const keeps = (c: Component<any>) => (include === undefined || matches(c, include)) && !matches(c, exclude);
+      const old = rows();
+      const current = is ? (old.find((r) => r.is === is) ?? { is, active: signal(false) }) : null;
+      let next = old.filter((r) => r !== current && keeps(r.is));
+      if (current) next.push(current);
+      if (max > 0 && next.length > max) next = next.slice(next.length - max);
+      batch(() => {
+        for (const r of next) r.active.set(r === current);
+        rows.set(next);
+      });
+    });
+  });
+  return Each({
+    get of() {
+      return rows();
+    },
+    children: (row) =>
+      untracked(() => {
+        const r = row();
+        const value = Object.create(parent) as Provides;
+        // As in Vue, a component it does not keep hears no activation.
+        const keeps = untracked(() => (props.include === undefined || matches(r.is, props.include)) && !matches(r.is, props.exclude));
+        if (keeps) value[KEPT] = r.active;
+        // Made once, here: a getter of View's children may be read again.
+        const content = Provided.Provider({
+          value,
+          get children() {
+            return untracked(() => r.is(rest)) as never;
+          },
+        });
+        return View({
+          get style() {
+            return r.active() ? { flexGrow: 1 } : { display: "none" as const };
+          },
+          children: content,
+        });
+      }),
+  });
+}
+
+/** Runs `fn` each time the component shows again under a `<KeepAlive>`, and once it first shows. Outside one, never. */
+export function onActivated(fn: () => void) {
+  kept(fn, true);
+}
+
+/** Runs `fn` each time a `<KeepAlive>` hides the component, and when it goes away while shown. Outside one, never. */
+export function onDeactivated(fn: () => void) {
+  kept(fn, false);
+}
+
+function kept(fn: () => void, when: boolean) {
+  const provides = frame ? frame.parent : untracked(() => Provided());
+  const active = provides?.[KEPT] as Signal<boolean> | undefined;
+  if (!active) return;
+  let first = true;
+  effect(() => {
+    const on = active();
+    const was = first;
+    first = false;
+    // Activated as it first shows; deactivated only once it showed.
+    if (on === when && (when || !was)) untracked(fn);
+  });
+  if (!when) cleanup(() => untracked(active) && untracked(fn));
 }
 
 /**

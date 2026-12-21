@@ -75,6 +75,9 @@ pub(crate) struct Script {
     pub uses_attrs: bool,
     /// It imports `onUpdated`: the template's values tell when it shows a change.
     pub uses_updated: bool,
+    /// The refs `useTemplateRef("key")` makes, by key: `ref="key"` in the
+    /// template fills the ref.
+    pub template_refs: HashMap<String, String>,
 }
 
 /// The keys of an object type as the script declares it: its own, and the
@@ -192,7 +195,14 @@ pub(crate) enum Emits {
 }
 
 /// The functions whose result is a ref, by the name `nsh-vue` exports them.
-const REF_FUNCTIONS: &[&str] = &["ref", "shallowRef", "computed", "toRef", "customRef"];
+const REF_FUNCTIONS: &[&str] = &[
+    "ref",
+    "shallowRef",
+    "computed",
+    "toRef",
+    "customRef",
+    "useTemplateRef",
+];
 
 /// The functions whose result is a reactive object, read as it is.
 const REACTIVE_FUNCTIONS: &[&str] = &["reactive", "shallowReactive", "readonly"];
@@ -252,7 +262,9 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "isRef",
     "markRaw",
     "nextTick",
+    "onActivated",
     "onBeforeUnmount",
+    "onDeactivated",
     "onErrorCaptured",
     "onMounted",
     "onUnmounted",
@@ -273,6 +285,7 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "useRoute",
     "useRouter",
     "useSlots",
+    "useTemplateRef",
     "watch",
     "watchEffect",
 ];
@@ -337,6 +350,7 @@ pub(crate) fn read(
         script: Script::default(),
         ref_functions: BTreeSet::new(),
         reactive_functions: BTreeSet::new(),
+        template_ref_function: None,
         edits: Vec::new(),
         errors: Vec::new(),
     };
@@ -362,6 +376,8 @@ struct Reader<'s> {
     ref_functions: BTreeSet<String>,
     /// The local names of `nsh-vue`'s `reactive`.
     reactive_functions: BTreeSet<String>,
+    /// The local name of `useTemplateRef`, when the script imports it.
+    template_ref_function: Option<String>,
     /// Replacements in the content, by span: `None` moves the code to the
     /// top of the module.
     edits: Vec<(Span, Option<String>)>,
@@ -461,6 +477,9 @@ impl Reader<'_> {
                         }
                         if name == "onUpdated" {
                             self.script.uses_updated = true;
+                        }
+                        if name == "useTemplateRef" {
+                            self.template_ref_function = Some(local.clone());
                         }
                         if REF_FUNCTIONS.contains(&imported.name.as_str()) {
                             self.ref_functions.insert(local.clone());
@@ -665,6 +684,9 @@ impl Reader<'_> {
             };
             match &declarator.id {
                 BindingPattern::BindingIdentifier(id) => {
+                    if constant && let Some(key) = self.template_ref_key(declarator.init.as_ref()) {
+                        self.script.template_refs.insert(key, id.name.to_string());
+                    }
                     self.script.bindings.insert(id.name.to_string(), kind);
                 }
                 pattern => {
@@ -676,6 +698,23 @@ impl Reader<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// The key of `useTemplateRef("key")`, when `init` is that call.
+    fn template_ref_key(&self, init: Option<&Expression>) -> Option<String> {
+        let Expression::CallExpression(call) = init?.without_parentheses() else {
+            return None;
+        };
+        let Expression::Identifier(callee) = &call.callee else {
+            return None;
+        };
+        if self.template_ref_function.as_deref() != Some(callee.name.as_str()) {
+            return None;
+        }
+        match call.arguments.first() {
+            Some(oxc::ast::ast::Argument::StringLiteral(s)) => Some(s.value.to_string()),
+            _ => None,
         }
     }
 
@@ -1013,11 +1052,11 @@ mod tests {
     #[test]
     fn what_nsh_vue_does_not_have_is_an_error() {
         let errors =
-            read_setup("\nimport { ref, onActivated, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
+            read_setup("\nimport { ref, onServerPrefetch, h, useAttrs, nextTick, provide, inject } from 'vue'\ndefineExpose({ a: 1 })\n")
                 .unwrap_err();
         let messages: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert!(
-            messages.contains(&"`onActivated` is Vue's, and nsh-vue does not have it"),
+            messages.contains(&"`onServerPrefetch` is Vue's, and nsh-vue does not have it"),
             "{messages:?}"
         );
         assert!(
