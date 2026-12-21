@@ -6,6 +6,7 @@ import { ref } from "vue";
 const once = ref(0);
 const shifted = ref(0);
 const keys = ref("");
+const clicks = ref("");
 </script>
 
 <template>
@@ -15,5 +16,7 @@ const keys = ref("");
     <View @press.shift="shifted++"><Text>Shifted</Text></View>
     <Text>Shifted: {{ shifted }}</Text>
     <Text>Keys: {{ keys }}</Text>
+    <View class="self-start rounded-md border border-border px-3 py-1.5" @press.right="clicks += 'R'" @press.middle="clicks += 'M'" @press.left="clicks += 'L'"><Text>Click with any button</Text></View>
+    <Text>Clicks: {{ clicks }}</Text>
   </View>
 </template>

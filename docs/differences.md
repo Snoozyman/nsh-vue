@@ -7,13 +7,13 @@ What nsh-vue leaves out, what changes from Vue in the browser, and its errors. B
 - The Options API. Importing a name from `"vue"` that nsh-vue does not have is an error.
 - `$refs`, `$el` and Vue's other instance properties in templates (errors; `$props`, `$attrs`, `$emit`, `$slots` and `$event` work)
 - `<style>` blocks (an error). Use Tailwind `class` and theme tokens, or `:style`.
-- `<KeepAlive>` around anything but one `<component :is>`, `<Suspense>`, `<Transition>` and `<TransitionGroup>` with CSS classes, `<TransitionGroup tag>`, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
+- `<KeepAlive>` around anything but one `<component :is>`, `<Suspense>`, `<Transition>` and `<TransitionGroup>` with CSS classes, `<Teleport>` to anything but `body`, and a string in `<component :is>` (a runtime error; bind the component)
 - `v-show` on a `<template>`, and `v-html` on a `<Text>` or a `.vue` component (errors)
-- `.self`, `.capture`, `.passive` and `.middle` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), destructuring props (error), static `style="..."` strings (error)
+- `.self`, `.capture` and `.native` (errors), `.stop` and `.prevent` on key events (errors), a computed key in a `v-for` pattern (error), a rest or a nested pattern in destructured props (errors), CSS variables and `!important` in a static `style` (errors)
 
 ## Coming from Vue in the browser
 
-NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). 18 of the 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after. The two left out draw SVG.
+NSH draws native views, not HTML, so a template written for the browser changes its tags. The compiler names the NSH element for each browser one it meets (`<div> is a browser element, which NSH does not have: use <View>`). All 20 [Vue examples](https://vuejs.org/examples/) run on NSH with their scripts unchanged apart from DOM event reads, by changing tags as below and minding the differences listed after.
 
 | Browser | NSH |
 |---|---|
@@ -24,6 +24,7 @@ NSH draws native views, not HTML, so a template written for the browser changes 
 | `<select>` with `<option>`s | `<Select :items="[{ value, title }]">` |
 | `<progress :value="0.5">` | `<Progress :value="50">` (0 to 100) |
 | `<img>`, `<a>` | `<Image>`, `<Link>` |
+| `<svg>` | `<Canvas :draw="(cx) => …">`, drawn with the HTML Canvas 2D API (`Path2D` reads SVG path data); a press on it says where it landed (`e.position`) |
 
 Other differences:
 

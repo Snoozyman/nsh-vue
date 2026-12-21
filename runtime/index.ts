@@ -33,6 +33,8 @@ class RefImpl<T> {
   readonly [IS_REF] = true as const;
   #signal: Signal<T>;
   #shallow: boolean;
+  /** Moved by `triggerRef`, which its readers read too. */
+  #forced = signal(0);
 
   constructor(value: T, shallow: boolean) {
     this.#shallow = shallow;
@@ -40,7 +42,12 @@ class RefImpl<T> {
   }
 
   get value(): T {
+    this.#forced();
     return this.#signal();
+  }
+
+  trigger(): void {
+    this.#forced.update((n) => n + 1);
   }
 
   set value(value: T) {
@@ -350,9 +357,159 @@ export function watchEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle
   effect(() => {
     if (!stopped) fn(cleanup);
   });
-  return () => {
+  return inScope(() => {
     stopped = true;
-  };
+  });
+}
+
+/**
+ * The same as `watchEffect`: NSH runs effects once the views show what
+ * changed, which is when Vue's `flush: "post"` runs them.
+ */
+export function watchPostEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+  return watchEffect(fn);
+}
+
+/**
+ * `watchEffect`, as near Vue's `flush: "sync"` as NSH goes: NSH runs every
+ * effect once the change that started it is done (a batch, a handler), not
+ * inside the write itself.
+ */
+export function watchSyncEffect(fn: (onCleanup: OnCleanup) => void): WatchStopHandle {
+  return watchEffect(fn);
+}
+
+// -------------------------------------------------------- effect scope ---
+
+/** The scope `effectScope().run` runs in: what its watchers and `onScopeDispose` join. */
+let activeScope: EffectScope | undefined;
+
+/** Adds a watcher's stop to the active scope, if any; returns it. */
+function inScope(stop: () => void): () => void {
+  activeScope?.stops.push(stop);
+  return stop;
+}
+
+/**
+ * Watchers (`watch`, `watchEffect`) made in `run`, and the `onScopeDispose`
+ * callbacks, stopped together by `stop()`. A stopped watcher no longer runs.
+ * A scope made in another (`detached` false) stops with it.
+ */
+export class EffectScope {
+  stops: (() => void)[] = [];
+  #active = true;
+  readonly parent: EffectScope | undefined;
+
+  constructor(detached = false) {
+    this.parent = detached ? undefined : activeScope;
+    this.parent?.stops.push(() => this.stop());
+  }
+
+  get active(): boolean {
+    return this.#active;
+  }
+
+  run<T>(fn: () => T): T | undefined {
+    if (!this.#active) return undefined;
+    const outer = activeScope;
+    activeScope = this;
+    try {
+      return fn();
+    } finally {
+      activeScope = outer;
+    }
+  }
+
+  stop(): void {
+    if (!this.#active) return;
+    this.#active = false;
+    const stops = this.stops;
+    this.stops = [];
+    for (const stop of stops) stop();
+  }
+}
+
+export function effectScope(detached = false): EffectScope {
+  return new EffectScope(detached);
+}
+
+/** The scope `effectScope().run` runs in now, if any. */
+export function getCurrentScope(): EffectScope | undefined {
+  return activeScope;
+}
+
+/** Runs `fn` when the active scope stops; in a component's setup, outside a scope, when the component goes away. */
+export function onScopeDispose(fn: () => void): void {
+  if (activeScope) activeScope.stops.push(fn);
+  else cleanup(fn);
+}
+
+// ------------------------------------------------------- more refs ---
+
+/**
+ * A ref whose reads and writes `factory` decides: it gets `track` (call it
+ * where the ref is read) and `trigger` (where its readers should run again),
+ * and returns `{ get, set }`, as in Vue (a debounced ref).
+ */
+export function customRef<T>(factory: (track: () => void, trigger: () => void) => { get: () => T; set: (value: T) => void }): Ref<T> {
+  const tick = signal(0);
+  const { get, set } = factory(
+    () => void tick(),
+    () => tick.update((n) => n + 1),
+  );
+  return {
+    [IS_REF]: true,
+    get value() {
+      return get();
+    },
+    set value(value: T) {
+      set(value);
+    },
+  } as Ref<T>;
+}
+
+/** Runs what reads `ref` again, as if its value were replaced: after changing what a `shallowRef` holds. */
+export function triggerRef(ref: Ref): void {
+  if (ref instanceof RefImpl) ref.trigger();
+}
+
+const shallowReadonlies = new WeakMap<object, any>();
+
+/** A view of `object` whose own keys cannot be written; the objects in them stay as they are. */
+export function shallowReadonly<T extends object>(object: T): Readonly<T> {
+  let proxy = shallowReadonlies.get(object);
+  if (!proxy) {
+    const refuse = (key: PropertyKey) => {
+      console.warn(`shallowReadonly: "${String(key)}" is not written, the object is readonly`);
+      return true;
+    };
+    shallowReadonlies.set(
+      object,
+      (proxy = new Proxy(object, {
+        get(target, key, receiver) {
+          if (key === READONLY) return true;
+          if (key === RAW) return toRaw(target);
+          return Reflect.get(target, key, receiver);
+        },
+        set: (_, key) => refuse(key),
+        deleteProperty: (_, key) => refuse(key),
+        defineProperty: (_, key) => refuse(key),
+      })),
+    );
+  }
+  return proxy;
+}
+
+/** Whether `value` is a `reactive` or `readonly` view. */
+export function isProxy(value: unknown): boolean {
+  return isReactive(value) || isReadonly(value);
+}
+
+let ids = 0;
+
+/** An id unique in the app, for linking views (`accessibilityLabelledBy`), as Vue's `useId`. */
+export function useId(): string {
+  return `v-${ids++}`;
 }
 
 export interface WatchOptions {
@@ -400,9 +557,9 @@ export function watch<T = any>(
       if (options.once) stopped = true;
     });
   });
-  return () => {
+  return inScope(() => {
     stopped = true;
-  };
+  });
 }
 
 /** Reads every nested key of `value`, so the effect reading it follows them. */
@@ -593,6 +750,8 @@ export function onBeforeUnmount(fn: () => void) {
 /** A component's `onUpdated` hooks, and whether its template has shown a change since they last ran. */
 export interface __Updates {
   hooks: (() => void)[];
+  /** `onBeforeUpdate`'s, run as the first change of a turn reaches the template. */
+  before: (() => void)[];
   /** Its views are made: what its template reads again from now on is an update. */
   live: boolean;
   queued: boolean;
@@ -619,9 +778,30 @@ export function onUpdated(fn: () => void) {
   updates.hooks.push(fn);
 }
 
+/**
+ * Runs `fn` as a change reaches the component's template, before the views
+ * show it: once per turn, with the state already changed, as in Vue. As
+ * `onUpdated`, it needs the component's own script to import it.
+ */
+export function onBeforeUpdate(fn: () => void) {
+  const updates = frame?.updates;
+  if (!updates) {
+    throw new Error(
+      "nsh-vue: onBeforeUpdate() runs in the <script setup> of a .vue file that imports it: nsh-vue watches the template of a component whose script imports it, so a composable that calls it needs its component to import it too",
+    );
+  }
+  updates.before.push(fn);
+}
+
+/** Runs `fn` after the setup, before the component's views are made. */
+export function onBeforeMount(fn: () => void) {
+  if (!frame) throw new Error("nsh-vue: onBeforeMount() is called in <script setup>, or in a function it calls");
+  (frame.beforeMount ??= []).push(fn);
+}
+
 /** The compiler's start of a component that imports `onUpdated`: where its hooks go. */
 export function __updates(): __Updates {
-  const updates: __Updates = { hooks: [], live: false, queued: false, running: false, chain: 0 };
+  const updates: __Updates = { hooks: [], before: [], live: false, queued: false, running: false, chain: 0 };
   if (frame) frame.updates = updates;
   // As `onMounted`'s: after the first render, whose reads are no update.
   effect(() =>
@@ -641,7 +821,7 @@ export function __updates(): __Updates {
  * once the turn's changes have.
  */
 export function __updated<T>(updates: __Updates, value: T): T {
-  if (updates.live && !updates.queued && updates.hooks.length > 0) {
+  if (updates.live && !updates.queued && (updates.hooks.length > 0 || updates.before.length > 0)) {
     // A hook that writes what its own template shows updates it again: as
     // Vue, stop after 100 in a row rather than run forever.
     updates.chain = updates.running ? updates.chain + 1 : 0;
@@ -652,6 +832,8 @@ export function __updated<T>(updates: __Updates, value: T): T {
       );
     }
     updates.queued = true;
+    // Before the views show it: this value is not yet where it shows.
+    for (const hook of updates.before) untracked(hook);
     queueMicrotask(() => {
       updates.queued = false;
       if (!updates.live) return;
@@ -697,6 +879,8 @@ interface Frame {
   own: Provides | null;
   /** Its attributes (`$attrs`), when the compiler gave them. */
   attrs?: Record<string, any>;
+  /** Its `onBeforeMount` hooks. */
+  beforeMount?: (() => void)[];
   /** Its `onUpdated` hooks, when its script imports `onUpdated`. */
   updates?: __Updates;
 }
@@ -805,6 +989,86 @@ export function __model<T>(props: Record<string, any>, name: string, options: { 
   } as Ref<T>;
 }
 
+/**
+ * `defineModel`'s ref, for code that has the props: `useModel(props,
+ * "open")` reads the prop and writes back through `onUpdateOpen`, keeping
+ * the value itself without a `v-model`, as in Vue.
+ */
+export function useModel<T = any>(props: Record<string, any>, name: string, options: { default?: T } = {}): Ref<T> {
+  return __model(props, name, options);
+}
+
+/** How `defineAsyncComponent` loads a component, and what it shows meanwhile. */
+export interface AsyncComponentOptions<P> {
+  loader: () => Promise<Component<P> | { default: Component<P> }>;
+  /** Shown while it loads, after `delay`. */
+  loadingComponent?: Component<any>;
+  /** Shown if it fails, with `{ error }`; without one, the error goes to `onErrorCaptured`. */
+  errorComponent?: Component<any>;
+  /** Milliseconds before the loading component shows (200). */
+  delay?: number;
+  /** Milliseconds after which loading fails (none). */
+  timeout?: number;
+}
+
+/**
+ * A component loaded when it is first shown, from `loader` (`() =>
+ * import("./Chart.vue")`): nothing (or `loadingComponent`) until it loads,
+ * then the component with the props given. Loaded once for every place it shows.
+ */
+export function defineAsyncComponent<P = any>(
+  source: AsyncComponentOptions<P>["loader"] | AsyncComponentOptions<P>,
+): Component<P> {
+  const options: AsyncComponentOptions<P> = typeof source === "function" ? { loader: source } : source;
+  let loaded: Component<P> | undefined;
+  let loading: Promise<Component<P>> | undefined;
+  const load = () =>
+    (loading ??= options.loader().then(
+      (module) => (loaded = (module as { default?: Component<P> }).default ?? (module as Component<P>)),
+      (error) => {
+        loading = undefined;
+        throw error;
+      },
+    ));
+  return ((props: P) => {
+    const state = signal<"loading" | "loaded" | "failed">(loaded ? "loaded" : "loading");
+    const late = signal((options.delay ?? 200) === 0);
+    let error: unknown;
+    if (!loaded) {
+      const timers: ReturnType<typeof setTimeout>[] = [];
+      if (!untracked(late)) timers.push(setTimeout(() => late.set(true), options.delay ?? 200));
+      if (options.timeout !== undefined) {
+        timers.push(
+          setTimeout(() => {
+            if (untracked(state) !== "loading") return;
+            error = new Error(`nsh-vue: the async component took longer than ${options.timeout} ms to load`);
+            state.set("failed");
+          }, options.timeout),
+        );
+      }
+      cleanup(() => timers.forEach(clearTimeout));
+      load().then(
+        () => untracked(state) === "loading" && state.set("loaded"),
+        (e) => {
+          error = e;
+          state.set("failed");
+        },
+      );
+    }
+    return () => {
+      switch (state()) {
+        case "loaded":
+          return untracked(() => loaded!(props));
+        case "failed":
+          if (options.errorComponent) return untracked(() => options.errorComponent!({ error }));
+          throw error;
+        default:
+          return late() && options.loadingComponent ? untracked(() => options.loadingComponent!({})) : null;
+      }
+    };
+  }) as unknown as Component<P>;
+}
+
 /** What an event's modifiers ask of its handler (`@key-down.ctrl.enter.once`). */
 export interface __ListenerModifiers {
   /** `.once`: the handler runs the first time only. */
@@ -817,6 +1081,8 @@ export interface __ListenerModifiers {
   mods?: ("control" | "alt" | "shift" | "platform")[];
   /** `.exact`: no other system modifier may be held. */
   exact?: boolean;
+  /** `.left`, `.right`, `.middle` on `@mouse-up` and `@aux-click`: the handler runs for that button only (`e.button`). */
+  button?: "left" | "right" | "middle";
 }
 
 /** The `.once` listeners that ran, by the element's listener function and their place in it. */
@@ -839,6 +1105,7 @@ export function __fire(
   if (m.once && fired.get(owner)?.has(index)) return;
   const e = args[0] as any;
   if (m.keys && !m.keys.some((k) => keyMatches(e?.key, k))) return;
+  if (m.button && e?.button !== m.button) return;
   if (m.mods || m.exact) {
     const held = e?.modifiers;
     if (!held) return;
@@ -1520,6 +1787,7 @@ function made<T>(props: Record<string, any>, setup: () => () => T): T {
     } finally {
       frame = outer;
     }
+    for (const hook of current.beforeMount ?? []) hook();
     const own = current.own;
     if (!own) return render();
     // What the setup provided reaches the template's components, and the

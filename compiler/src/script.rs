@@ -78,6 +78,9 @@ pub(crate) struct Script {
     /// The refs `useTemplateRef("key")` makes, by key: `ref="key"` in the
     /// template fills the ref.
     pub template_refs: HashMap<String, String>,
+    /// The names `const { title: heading } = defineProps()` gives props
+    /// under another name, by name: the template reads `__props.title`.
+    pub prop_aliases: HashMap<String, String>,
 }
 
 /// The keys of an object type as the script declares it: its own, and the
@@ -202,6 +205,7 @@ const REF_FUNCTIONS: &[&str] = &[
     "toRef",
     "customRef",
     "useTemplateRef",
+    "useModel",
 ];
 
 /// The functions whose result is a reactive object, read as it is.
@@ -250,23 +254,33 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "Slots",
     "WatchOptions",
     "WatchStopHandle",
+    "AsyncComponentOptions",
+    "EffectScope",
     "StoreApi",
     "StoreDefinition",
     "computed",
+    "customRef",
+    "defineAsyncComponent",
     "createRouter",
     "defineStore",
+    "effectScope",
+    "getCurrentScope",
     "hasInjectionContext",
     "inject",
+    "isProxy",
     "isReactive",
     "isReadonly",
     "isRef",
     "markRaw",
     "nextTick",
     "onActivated",
+    "onBeforeMount",
     "onBeforeUnmount",
+    "onBeforeUpdate",
     "onDeactivated",
     "onErrorCaptured",
     "onMounted",
+    "onScopeDispose",
     "onUnmounted",
     "onUpdated",
     "provide",
@@ -274,20 +288,26 @@ pub(crate) const RUNTIME_EXPORTS: &[&str] = &[
     "readonly",
     "ref",
     "shallowReactive",
+    "shallowReadonly",
     "shallowRef",
     "storeToRefs",
     "toRaw",
     "toRef",
     "toRefs",
     "toValue",
+    "triggerRef",
     "unref",
     "useAttrs",
+    "useId",
+    "useModel",
     "useRoute",
     "useRouter",
     "useSlots",
     "useTemplateRef",
     "watch",
     "watchEffect",
+    "watchPostEffect",
+    "watchSyncEffect",
 ];
 
 /// Why a name of Vue's that nsh-vue does not have is not needed, where
@@ -351,17 +371,42 @@ pub(crate) fn read(
         ref_functions: BTreeSet::new(),
         reactive_functions: BTreeSet::new(),
         template_ref_function: None,
+        destructured: Vec::new(),
         edits: Vec::new(),
         errors: Vec::new(),
     };
     for statement in &parsed.program.body {
         reader.statement(statement);
     }
+    let mut dynamic = DynamicImports::default();
+    oxc::ast_visit::Visit::visit_program(&mut dynamic, &parsed.program);
+    for (span, spec) in dynamic.sources {
+        reader.dynamic_import(span, &spec);
+    }
+    if !reader.destructured.is_empty() {
+        reader.props_reads(&parsed.program);
+    }
     if !reader.errors.is_empty() {
         return Err(reader.errors);
     }
     reader.finish();
     Ok(reader.script)
+}
+
+/// The `import("…")`s of a program whose source is a string.
+#[derive(Default)]
+struct DynamicImports {
+    /// Each source's span and text.
+    sources: Vec<(Span, String)>,
+}
+
+impl<'a> oxc::ast_visit::Visit<'a> for DynamicImports {
+    fn visit_import_expression(&mut self, it: &oxc::ast::ast::ImportExpression<'a>) {
+        if let Expression::StringLiteral(s) = &it.source {
+            self.sources.push((s.span, s.value.to_string()));
+        }
+        oxc::ast_visit::walk::walk_import_expression(self, it);
+    }
 }
 
 struct Reader<'s> {
@@ -381,6 +426,9 @@ struct Reader<'s> {
     /// Replacements in the content, by span: `None` moves the code to the
     /// top of the module.
     edits: Vec<(Span, Option<String>)>,
+    /// The names `const { title } = defineProps()` takes apart: each name's
+    /// span and the prop it reads.
+    destructured: Vec<(Span, String)>,
     errors: Vec<Diagnostic>,
 }
 
@@ -411,6 +459,33 @@ impl Reader<'_> {
         }
     }
 
+    /// Where `./Row.vue` (`stem` `./Row`) compiles to: `./Row.tsx`, which NSH
+    /// resolves without the extension. (In an `outDir`, it is there too: the
+    /// directory mirrors the app's.)
+    fn vue_path(&self, stem: &str) -> String {
+        match self.vue_dir {
+            Some(dir) => relocate(dir, stem),
+            None => stem.to_owned(),
+        }
+    }
+
+    /// `import("./Chart.vue")` (`defineAsyncComponent`'s loader), and a
+    /// dynamic import of another relative file, as a static import is.
+    fn dynamic_import(&mut self, span: Span, spec: &str) {
+        let path = if let Some(stem) = spec.strip_suffix(".vue")
+            && spec.starts_with('.')
+        {
+            self.vue_path(stem)
+        } else if let Some(back) = self.back
+            && (spec.starts_with("./") || spec.starts_with("../"))
+        {
+            relocate(back, spec)
+        } else {
+            return;
+        };
+        self.edits.push((span, Some(format!("{path:?}"))));
+    }
+
     fn statement(&mut self, statement: &Statement) {
         match statement {
             Statement::ExportAllDeclaration(e) => self.relocate(&e.source),
@@ -429,13 +504,7 @@ impl Reader<'_> {
                 } else if let Some(stem) = source.strip_suffix(".vue")
                     && source.starts_with('.')
                 {
-                    // `./Row.vue` is compiled to `./Row.tsx`, which NSH
-                    // resolves without the extension. (In an `outDir`, it is
-                    // there too: the directory mirrors the app's.)
-                    let path = match self.vue_dir {
-                        Some(dir) => relocate(dir, stem),
-                        None => stem.to_owned(),
-                    };
+                    let path = self.vue_path(stem);
                     self.edits.push((import.source.span, Some(format!("{path:?}"))));
                 } else {
                     self.relocate(&import.source);
@@ -475,7 +544,7 @@ impl Reader<'_> {
                         if name == "useAttrs" {
                             self.script.uses_attrs = true;
                         }
-                        if name == "onUpdated" {
+                        if name == "onUpdated" || name == "onBeforeUpdate" {
                             self.script.uses_updated = true;
                         }
                         if name == "useTemplateRef" {
@@ -619,6 +688,10 @@ impl Reader<'_> {
                     continue;
                 }
                 let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                    if let ("defineProps", BindingPattern::ObjectPattern(pattern)) = (name, &declarator.id) {
+                        self.destructure_props(v, call, pattern);
+                        continue;
+                    }
                     self.error(
                         declarator.id.span(),
                         format!(
@@ -696,6 +769,111 @@ impl Reader<'_> {
                             .bindings
                             .insert(id.name.to_string(), Kind::MaybeRef);
                     }
+                }
+            }
+        }
+    }
+
+    /// `const { title, size = 1, label: text } = defineProps()`, as Vue 3.5
+    /// reads it: each name reads its prop where it is used (`__props.title`,
+    /// [`Reader::props_reads`]), so it follows the prop; a default is the
+    /// prop's default, as `withDefaults` gives it.
+    fn destructure_props(
+        &mut self,
+        v: &oxc::ast::ast::VariableDeclaration,
+        call: &oxc::ast::ast::CallExpression,
+        pattern: &oxc::ast::ast::ObjectPattern,
+    ) {
+        if v.declarations.len() != 1 {
+            return self.error(v.span, "declare `const { … } = defineProps()` on its own");
+        }
+        if let Some(rest) = &pattern.rest {
+            return self.error(
+                rest.span,
+                "a rest of the props is not supported: it would keep their first values; read `$attrs`, or name the props (`const props = defineProps()`)",
+            );
+        }
+        self.props_type(call);
+        let mut defaults = Vec::new();
+        for property in &pattern.properties {
+            let Some(key) = property.key.static_name().filter(|_| !property.computed) else {
+                self.error(property.key.span(), "name the prop: a computed key is not supported");
+                continue;
+            };
+            let (id, default) = match &property.value {
+                BindingPattern::BindingIdentifier(id) => (id, None),
+                BindingPattern::AssignmentPattern(a) => match &a.left {
+                    BindingPattern::BindingIdentifier(id) => (id, Some(self.text(a.right.span()).to_owned())),
+                    other => {
+                        self.error(other.span(), "take a prop apart one level only: `const { title } = defineProps()`");
+                        continue;
+                    }
+                },
+                other => {
+                    self.error(other.span(), "take a prop apart one level only: `const { title } = defineProps()`");
+                    continue;
+                }
+            };
+            let key = key.to_string();
+            if let Some(default) = default {
+                defaults.push(format!("{}: {default}", json_key(&key)));
+            }
+            if id.name.as_str() != key {
+                self.script.prop_aliases.insert(id.name.to_string(), key.clone());
+            }
+            self.destructured.push((id.span, key));
+        }
+        if !defaults.is_empty() {
+            self.script.helpers.insert("__defaults");
+            self.script.defaults = Some(format!("{{ {} }}", defaults.join(", ")));
+        }
+        self.edits.push((v.span, Some(String::new())));
+    }
+
+    /// The names taken apart from `defineProps()` read their props where
+    /// they are used: `title` is `__props.title`.
+    fn props_reads(&mut self, program: &oxc::ast::ast::Program) {
+        let semantic = oxc::semantic::SemanticBuilder::new()
+            .with_build_nodes(true)
+            .build(program)
+            .semantic;
+        let scoping = semantic.scoping();
+        let nodes = semantic.nodes();
+        for symbol in scoping.symbol_ids() {
+            let span = scoping.symbol_span(symbol);
+            let Some((_, key)) = self.destructured.iter().find(|(s, _)| *s == span).cloned() else {
+                continue;
+            };
+            let name = scoping.symbol_name(symbol).to_owned();
+            let read = if is_identifier(&key) { format!("__props.{key}") } else { format!("__props[{}]", json_key(&key)) };
+            for &id in scoping.get_resolved_reference_ids(symbol) {
+                let reference = scoping.get_reference(id);
+                if !reference.is_value() {
+                    continue;
+                }
+                let node = reference.node_id();
+                let span = nodes.get_node(node).span();
+                if reference.is_write() {
+                    self.error(span, format!("`{name}` is a prop: props are the parent's, emit a change instead"));
+                    continue;
+                }
+                // Code the compiler moves as text (a macro's arguments, the
+                // props' defaults) is past reading the props by name.
+                if self.edits.iter().any(|(s, r)| r.is_some() && s.start <= span.start && span.end <= s.end) {
+                    self.error(span, format!("`{name}` cannot be read here: a macro's arguments and the props' defaults run before the props are taken apart; write the value"));
+                    continue;
+                }
+                match nodes.parent_kind(node) {
+                    oxc::ast::AstKind::ObjectProperty(p) if p.shorthand => {
+                        self.edits.push((span, Some(format!("{name}: {read}"))));
+                    }
+                    oxc::ast::AstKind::CallExpression(c)
+                        if matches!(&c.callee, Expression::Identifier(f) if f.name == "watch")
+                            && c.arguments.first().is_some_and(|a| a.span() == span) =>
+                    {
+                        self.error(span, format!("`{name}` is a prop's value now, which watch() cannot follow: watch a getter, `() => {name}`"));
+                    }
+                    _ => self.edits.push((span, Some(read.clone()))),
                 }
             }
         }
@@ -972,6 +1150,17 @@ impl Reader<'_> {
     }
 }
 
+use crate::codegen::is_identifier;
+
+/// `key` as an object literal's key: as it is when it is a name, else quoted.
+fn json_key(key: &str) -> String {
+    if is_identifier(key) {
+        key.to_owned()
+    } else {
+        serde_json::Value::String(key.to_owned()).to_string()
+    }
+}
+
 /// `spec`, a relative import in a `.vue` file, as a file at the end of
 /// `back` (`../../`) reaches it: `./probe` is `../../probe`, and the `..`
 /// they make are walked (`../../screens/` and `../shared` is `../../shared`).
@@ -1124,8 +1313,31 @@ mod tests {
     }
 
     #[test]
-    fn destructured_props_are_refused() {
-        let errors = read_setup("const { title } = defineProps<{ title: string }>()").unwrap_err();
-        assert!(errors[0].message.contains("do not take apart"));
+    fn destructured_props_read_their_props_where_used() {
+        let s = read_setup(
+            "const { title, size = 2, 'aria-label': label } = defineProps<{ title: string; size?: number; 'aria-label'?: string }>()\nconst shout = computed(() => title.toUpperCase() + size)\nconst o = { title, label }\nfunction f(title: string) { return title }",
+        )
+        .unwrap();
+        let body: String = s.body.iter().map(|(_, t)| t.as_str()).collect();
+        assert!(!body.contains("defineProps"), "{body}");
+        assert!(body.contains("computed(() => __props.title.toUpperCase() + __props.size)"), "{body}");
+        assert!(body.contains("{ title: __props.title, label: __props[\"aria-label\"] }"), "{body}");
+        // A name of its own, in a function, is that name.
+        assert!(body.contains("function f(title: string) { return title }"), "{body}");
+        assert_eq!(s.defaults.as_deref(), Some("{ size: 2 }"));
+        assert_eq!(s.prop_aliases["label"], "aria-label");
+        assert!(!s.bindings.contains_key("title"));
+
+        for (code, message) in [
+            ("const { title } = defineProps()\ntitle = 'x'", "`title` is a prop"),
+            ("const { title } = defineProps()\nwatch(title, () => {})", "watch a getter"),
+            ("const { a, ...rest } = defineProps()", "a rest of the props"),
+            ("const { a: { b } } = defineProps()", "one level only"),
+            ("const { size } = defineProps()\nconst open = defineModel(\"open\", { default: size })", "`size` cannot be read here"),
+            ("const { a, b = a } = defineProps()", "`a` cannot be read here"),
+        ] {
+            let errors = read_setup(code).unwrap_err();
+            assert!(errors[0].message.contains(message), "{code}: {}", errors[0].message);
+        }
     }
 }

@@ -43,3 +43,11 @@ test(".once runs the first matching event only, per element; .stop stops a touch
   listener([() => {}, { stop: true }])({ stopPropagation: () => stopped++ });
   expect(stopped).toBe(1);
 });
+
+test("a mouse button modifier runs the listener for that button only", () => {
+  const seen: string[] = [];
+  const middle = listener([(e: { button: string }) => seen.push(e.button), { button: "middle" }]);
+  middle({ button: "back" });
+  middle({ button: "middle" });
+  expect(seen).toEqual(["middle"]);
+});

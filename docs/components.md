@@ -18,7 +18,7 @@ How Vue's components and templates map to NSH. Back to the [README](../README.md
 | `emit("change", x)` | the `onChange` prop of the component |
 | `onUnmounted` | `cleanup` |
 | `onErrorCaptured` | `ErrorBoundary` around each component below |
-| `defineProps` | props, read live as `props.title` |
+| `defineProps` | props, read live as `props.title`, or taken apart (`const { title } = defineProps()`) |
 | `{{ text }}` | text inside `<Text>` |
 
 ## Components
@@ -33,15 +33,16 @@ How Vue's components and templates map to NSH. Back to the [README](../README.md
 - `defineOptions` reads `inheritAttrs`; its other options, and `defineSlots`, are accepted and ignored.
 - `defineExpose`, and a `ref` on a `.vue` component, are errors: nsh-vue gives a parent no handle on a child component. Pass props down and emit events up.
 
-Destructuring the props is an error:
+The props can be taken apart as in Vue 3.5:
 
 ```vue
 <script setup lang="ts">
-const { title } = defineProps<{ title: string }>(); // error
+const { title, count = 0, tone: color = "muted" } = defineProps<{ title: string; count?: number; tone?: string }>();
+const summary = computed(() => `${title}: ${count}`); // follows both props
 </script>
 ```
 
-Destructuring reads the value once. NSH components run once, so `title` would never update. Read `props.title` where you use it.
+Each name reads its prop where it is used (`title` is `props.title`), so it follows the prop, in the script and the template. A default is the prop's default, as `withDefaults` gives it; `tone: color` reads the prop `tone` as `color`. As in Vue, the names cannot be assigned, and `watch(title, …)` is an error: watch a getter, `watch(() => title, …)`. One level only (`const { a: { b } }` is an error), and no rest (`...others`): read `$attrs`, or name the props.
 
 ## Template
 
@@ -50,7 +51,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 - Tags are PascalCase (`<View>`), or kebab or lowercase (`<my-row>`), which become `MyRow`. Multiple root nodes are allowed.
 - `:prop="expr"` binds a live prop. `prop="text"` passes a string. A bare attribute (`disabled`) is `true`. Kebab-case prop names are camelized (`:read-only` becomes `readOnly`). `v-bind="obj"` spreads an object.
 - `class="..."` takes static Tailwind classes. `:class` takes a string, array or object (`{ 'bg-primary': on }`) and merges with the static class.
-- `:style="{ opacity: busy ? 0.5 : 1 }"` is an NSH style object. Numbers are points. A static `style="..."` string is an error.
+- `:style="{ opacity: busy ? 0.5 : 1 }"` is an NSH style object. Numbers are points. A static `style="padding: 4px; color: red"` is one too: each declaration a camelCase key, `4px` and `4` the number 4, other values (`red`, `50%`) strings. `nsh-vue check` says which keys and values NSH does not take. CSS variables (`--gap`) and `!important` are errors. A `:style` beside it merges after it.
 - Events: `@press="onPress"` or `v-on:press` becomes `onPress`. Any event name works (`@open-change` becomes `onOpenChange`). Inline statements receive `$event`: `@change="text = $event.value"`, `@press="count++"`. Each handler takes one event object. `@keydown` and `@keyup` on NSH elements are its `onKeyDown` and `onKeyUp`.
 - Event modifiers:
 
@@ -59,10 +60,13 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
   | `.once` | The listener runs the first time only, per element (each `v-for` row its own). |
   | `.enter`, `.tab`, `.delete`, `.esc`, `.space`, `.up`, `.down`, `.left`, `.right`, any key (`.page-down`, `.a`) | On `@key-down` and `@key-up`: the listener runs for that key (`KeyEvent.key`). |
   | `.ctrl`, `.alt`, `.shift`, `.meta`, `.exact` | The listener runs while those keys are held, read from the event's `modifiers`: key events and a `View`'s `@press`. A control that passes no event (`nsh/base`'s `Button`) never runs it. |
-  | `.stop` | On touch events, `stopPropagation()`. A press already stops at the view pressed, and NSH's other events reach their listener alone; on key events, which reach every listening view around the focused one, it is an error. |
+  | `.stop` | On touch events, `stopPropagation()`. A press already stops at the view pressed, and NSH's other events reach their listener alone; on key events, which reach every listening view around the focused one, it is an error. With no handler (`@press.stop`), the element takes the press, so the views around it do not hear it. |
   | `.prevent` | Nothing: NSH's events have no default action. On key events it is an error: mount a `captureKeys` policy. |
+  | `.left`, `.right`, `.middle` on `@press` | As Vue's `@click.right` hears `contextmenu`: `@press.right` is NSH's `@context-menu` (a right click, Control-click on Apple platforms, or the keyboard's menu key), `@press.middle` its `@aux-click` for the middle button. A press is the left button's already. |
+  | `.left`, `.right`, `.middle` on `@mouse-up` and `@aux-click` | The listener runs for that button (`e.button`). |
+  | `.passive` | Nothing: NSH's listeners never block scrolling. |
 
-  `.self`, `.capture`, `.passive` and `.middle` are errors. Two listeners of one event (`@key-down.enter` and `@key-down.esc`) both run.
+  `.self` is an error: NSH's events do not say which view they began on, and a press on an inner view that hears no press reaches the outer one. Give the inner views a bare `@press.stop` instead. `.capture` is an error (NSH's events have no capture phase), and so is `.native` (gone in Vue 3). Two listeners of one event (`@key-down.enter` and `@key-down.esc`) both run.
 - `v-if`, `v-else-if` and `v-else` become `<If>`. The branch is built when its truthiness flips and keeps its state while shown.
 - `v-show="open"` keeps the element made and hides it while `open` is false: it adds NSH's `hidden` class (`display: none`) after the element's other classes. On a `.vue` component, the class falls through to its root element, so it hides that (a component with several roots, or `inheritAttrs: false`, does not take it). On a `<template>` it is an error.
 - `v-html="html"` shows the HTML as the element's content, in NSH's `TextView` from `nsh/base`: native text in blocks (headings, paragraphs, lists, quotes, links, tables, code), as a reader shows a page. There is no CSS and no script, so nothing in the HTML runs. As in Vue it replaces what the element holds, so give the element nothing else. Put it on a `<View>`: on a `<Text>` or a `.vue` component it is an error. For Markdown, skip the HTML: `<TextView :markdown="text" />` reads it directly.
@@ -83,7 +87,7 @@ Destructuring reads the value once. NSH components run once, so `title` would ne
 - `<KeepAlive>` around a `<component :is>` keeps each component it showed made, hidden while another shows, with its state: switching back shows it as it was. `include` and `exclude` pick components by name (a component is named after its file: `Settings.vue` is `Settings`), as a comma list, a regular expression or an array; `:max="3"` keeps that many, dropping the one shown longest ago. Each kept component sits in a view of its own that grows as a `flex-1` child would. In it, `onActivated` and `onDeactivated` hear the component show and hide; a component `include` and `exclude` leave out hears neither, as in Vue. The compiler writes each name into its file as a string (`__name`), which a minifier leaves alone. `<KeepAlive>` around a `v-if` chain or a `<RouterView>` is an error.
 - `<Teleport to="body">` shows its children above the page, outside every parent's layout and clipping, through NSH's `Overlay`: a toast, a popover, a full-screen sheet. They stay the component's children for everything else (provide/inject, events, lifetime). `:disabled="x"` keeps them in place. `body` is the only target, because NSH has one layer above the page; for a modal dialog use `Dialog` from `nsh/base`, which also traps focus and closes on Escape.
 - `<Transition enter="fadeInUp" leave="fadeOut">` animates its child in and out with NSH's motions (the names of `motions`, or `:enter` a `MotionSpec` of your own), played natively. Its child is one element with `v-if` or `v-show`, or a `v-if`/`v-else` chain with `mode="out-in"`. A child that leaves stays until its motion ends, and comes back from there if it is wanted again meanwhile. `appear` plays `enter` on the first render too, and `@after-leave` runs once a child has left. The motion moves the element itself (its style takes the motion's opacity and transform last), so the layout around it does not change. Reduced motion is honored: the motions land at once. Around a `.vue` component, the motion moves the component's root element, through its fallthrough `style`; a component with `inheritAttrs: false` or several root elements gives the motion nothing to move. Vue's CSS classes (`name`, `*-class`) and the JavaScript hooks are errors.
-- `<TransitionGroup enter="fadeInRight" leave="fadeOutLeft">` does the same for each row of the one `v-for` in it, which needs a `:key`. A row that leaves stays where it was, showing its last item, until its motion ends, and comes back from there if its key returns meanwhile. `appear` and `@after-leave` (once per row) are `<Transition>`'s. The other rows slide to their new places with a layout animation: `move="spring"` (or `linear`, or the default `easeInEaseOut`), `:move` a `LayoutAnimationConfig`, `:move="false"` for none. That layout animation is NSH's `LayoutAnimation.configureNext`, so other views that change in the same commit move with it. In Vue the leaving row is taken out of the layout at once and the rows below close up while it fades; here they close up once it has left. `<TransitionGroup>` makes no element of its own (`tag` is an error): put it in the `<View>` its rows go in. `name` and `move-class` are errors, as on `<Transition>`.
+- `<TransitionGroup enter="fadeInRight" leave="fadeOutLeft">` does the same for each row of the one `v-for` in it, which needs a `:key`. A row that leaves stays where it was, showing its last item, until its motion ends, and comes back from there if its key returns meanwhile. `appear` and `@after-leave` (once per row) are `<Transition>`'s. The other rows slide to their new places with a layout animation: `move="spring"` (or `linear`, or the default `easeInEaseOut`), `:move` a `LayoutAnimationConfig`, `:move="false"` for none. That layout animation is NSH's `LayoutAnimation.configureNext`, so other views that change in the same commit move with it. In Vue the leaving row is taken out of the layout at once and the rows below close up while it fades; here they close up once it has left. `tag="View"` makes the element the rows go in, which takes the group's other attributes (`class`, `testID`, `:style`), as in Vue; without it the group makes no element of its own, so put it in the `<View>` its rows go in. `name` and `move-class` are errors, as on `<Transition>`.
 - `v-text="expr"` sets the element's text child.
 - `v-once` reads each value of the element and what is in it once: its bindings never run again, though its event handlers still run. `v-memo="[a, b]"` reads them again only when one of the dependencies changes value, as Vue compares them; on a `v-for` row (`v-memo="[item.id === selected]"`) each row has its own.
 - `ref="input"` gives the element's NSH ref (`input.value?.focus()`, types such as `InputRef` and `ViewRef` from `"nsh/types"`) to `const input = useTemplateRef("input")`, as in Vue 3.5, whose key need not be the ref's name, or to `const input = ref()`. On an element of a `v-for` row, the ref holds every row's element, in an array; a row's leaves with it. `:ref="(el) => ..."` calls the function with the element. The key is tied at compile time, so call `useTemplateRef` with a string literal in `<script setup>` itself (`const input = useTemplateRef("input")`), not in a composable. `ref` on a `.vue` component is an error: a parent gets no handle on a child.

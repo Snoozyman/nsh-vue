@@ -165,6 +165,8 @@ struct Gen {
     component_prop: bool,
     /// The refs `useTemplateRef("key")` makes, by key.
     template_refs: HashMap<String, String>,
+    /// The props the script takes apart under another name, by name.
+    prop_aliases: HashMap<String, String>,
     /// How many `v-for` rows the element being written is in: a `ref` there
     /// collects the rows' elements in an array, as in Vue.
     in_rows: usize,
@@ -286,6 +288,7 @@ pub(crate) fn generate(
         updated: setup.uses_updated,
         component_prop: false,
         template_refs: setup.template_refs.clone(),
+        prop_aliases: setup.prop_aliases.clone(),
         in_rows: 0,
     };
     let units = g.units(&nodes);
@@ -485,6 +488,7 @@ impl Gen {
         let scope = Scope {
             bindings: &self.bindings,
             locals: &self.locals,
+            props: &self.prop_aliases,
         };
         match expr::rewrite(expr, offset, &scope, mode) {
             Ok(r) => {
@@ -982,6 +986,9 @@ impl Gen {
         // `v-html`: the HTML as the element's content, in NSH's `TextView`.
         let mut html: Option<(Expr, usize)> = None;
         let mut root_style: Option<Expr> = None;
+        // `style="..."`, as an object literal; a `:style` beside it merges after it.
+        let mut static_style: Option<String> = None;
+        let has_static_style = e.attrs.iter().any(|a| a.name == "style");
         // A checkbox or radio with a `value` and a v-model binds as Vue's do: a
         // checkbox, whether an array holds the value; a radio, whether the
         // model is it. Its `value` is then the model's, not a prop.
@@ -1003,8 +1010,8 @@ impl Gen {
         // `@key-down.esc`): one prop that calls them in turn.
         let mut listeners: HashMap<String, usize> = HashMap::new();
         for attr in &e.attrs {
-            if let Some(("on", Some(event), _)) = attr.split() {
-                *listeners.entry(handler_name(dom_event(event, nsh_control))).or_default() += 1;
+            if let Some(("on", Some(event), modifiers)) = attr.split() {
+                *listeners.entry(handler_name(dom_event(event, nsh_control, &modifiers))).or_default() += 1;
             }
         }
         let mut merged: Vec<(String, Vec<Out>)> = Vec::new();
@@ -1013,10 +1020,10 @@ impl Gen {
                 _ if choice.is_some() && matches!(attr.name.as_str(), "value" | ":value" | "v-bind:value") => {}
                 None => match attr.name.as_str() {
                     "class" => static_class = attr.value.clone(),
-                    "style" => self.error(
-                        attr.name_offset,
-                        "a style string is not supported: bind an object, `:style=\"{ opacity: 0.5 }\"`, or use classes",
-                    ),
+                    "style" => match style_object(attr.value.as_deref().unwrap_or("")) {
+                        Ok(object) => static_style = Some(object),
+                        Err(message) => self.error(attr.name_offset, message),
+                    },
                     "ref" if vue_component => self.error(attr.name_offset, REF_ON_COMPONENT),
                     "ref" => self.template_ref(attr),
                     "key" | "is" => self.error(
@@ -1066,7 +1073,11 @@ impl Gen {
                             dynamic_class = Some(value);
                             continue;
                         }
-                        "style" if self.root.contains(&e.offset) || moving.is_some() => {
+                        "style"
+                            if self.root.contains(&e.offset)
+                                || moving.is_some()
+                                || has_static_style =>
+                        {
                             root_style = Some(value);
                             continue;
                         }
@@ -1092,7 +1103,7 @@ impl Gen {
                     }
                 }
                 Some(("on", Some(event), modifiers)) => {
-                    let event = dom_event(event, nsh_control);
+                    let event = dom_event(event, nsh_control, &modifiers);
                     let spec = match listener_modifiers(event, &modifiers) {
                         Ok(spec) => spec,
                         Err(message) => {
@@ -1105,6 +1116,18 @@ impl Gen {
                             attr.name_offset,
                             "NSH's controls are pressed, not clicked: write @press",
                         );
+                        continue;
+                    }
+                    // `@press.stop` with no handler, as Vue's `@click.stop`: the
+                    // element takes the press, so the views around it do not.
+                    if attr.value.is_none() {
+                        let prop = handler_name(event);
+                        if !listeners.get(&prop).is_some_and(|n| *n > 1) {
+                            self.out.push(" ");
+                            self.out.mark(attr.prop_offset());
+                            self.out.push(&format!("{prop}={{() => {{}}}}"));
+                            self.out.end();
+                        }
                         continue;
                     }
                     if let Some(handler) = self.attr_expr_at(attr, Mode::Handler) {
@@ -1203,8 +1226,14 @@ impl Gen {
         }
         let motion_style = moving.as_ref().map(|(_, row, _)| format!("{row}.style"));
         styles.extend(motion_style.as_deref());
-        if root_style.is_some() || moving.is_some() {
+        if static_style.is_some() && root_style.is_none() && styles.is_empty() {
+            self.out.push(&format!(" style={{{}}}", static_style.as_deref().unwrap_or_default()));
+        } else if static_style.is_some() || root_style.is_some() || moving.is_some() {
             self.out.push(" style={[");
+            if let Some(style) = &static_style {
+                self.out.push(style);
+                self.out.push(", ");
+            }
             if let Some(style) = &root_style {
                 self.out.expression(style);
                 self.out.push(", ");
@@ -1527,6 +1556,28 @@ impl Gen {
     /// `v-for` element, whose rows enter and leave with NSH's motions and
     /// slide to their places with a layout animation.
     fn transition_group(&mut self, e: &Element, indent: &str) {
+        // `tag="View"`: the element the rows go in, which takes the group's
+        // other attributes (`class`, `:style`), as Vue's element does.
+        if let Some(tag) = e.attr("tag").and_then(|a| a.value.clone()) {
+            let own = |a: &&template::Attr| {
+                matches!(a.name.as_str(), "tag" | "enter" | "leave" | "move" | "appear" | "name" | "move-class")
+                    || matches!(a.split(), Some(("on", _, _)))
+                    || matches!(a.split(), Some(("bind", Some("tag" | "enter" | "leave" | "appear" | "move" | "name" | "move-class"), _)))
+            };
+            let group = Element {
+                tag: e.tag.clone(),
+                offset: e.offset,
+                attrs: e.attrs.iter().filter(|a| own(a) && a.name != "tag").cloned().collect(),
+                children: e.children.clone(),
+            };
+            let wrapper = Element {
+                tag,
+                offset: e.offset,
+                attrs: e.attrs.iter().filter(|a| !own(a)).cloned().collect(),
+                children: vec![Node::Element(group)],
+            };
+            return self.element_body(&wrapper, false, indent);
+        }
         // Its one child: an element with `v-for` and `:key`.
         let units = self.units(&e.children);
         let units: Vec<&Unit> = units
@@ -1575,7 +1626,7 @@ impl Gen {
                 ("appear", _) => self.out.push(" appear"),
                 ("tag", _) => self.error(
                     attr.name_offset,
-                    "<TransitionGroup> makes no element of its own in nsh-vue: put it in the element its rows go in, `<View class=\"gap-2\"><TransitionGroup>…</TransitionGroup></View>`",
+                    "`tag` names the element the rows go in: `tag=\"View\"`",
                 ),
                 ("name" | "move-class", _) => self.error(
                     attr.name_offset,
@@ -1601,7 +1652,7 @@ impl Gen {
                 ),
                 _ => self.error(
                     attr.name_offset,
-                    format!("`{}` on <TransitionGroup> is not supported: it takes `enter`, `leave`, `appear`, `move` and `@after-leave`", attr.name),
+                    format!("`{}` on <TransitionGroup> is not supported: it takes `tag`, `enter`, `leave`, `appear`, `move` and `@after-leave`", attr.name),
                 ),
             }
         }
@@ -1900,11 +1951,17 @@ impl Gen {
     }
 }
 
-/// The DOM's names of NSH's key events on its elements: `@keydown` is `@key-down`.
-fn dom_event(event: &str, nsh_control: bool) -> &str {
+/// The NSH event a Vue listener hears: the DOM's names of NSH's key events
+/// on its elements (`@keydown` is `@key-down`), and a press with another
+/// mouse button, as Vue's `@click.right` and `@click.middle` hear
+/// `contextmenu` and a middle click: `@press.right` is `@context-menu`,
+/// `@press.middle` is `@aux-click` (for the middle button, in `__fire`).
+fn dom_event<'a>(event: &'a str, nsh_control: bool, modifiers: &[&str]) -> &'a str {
     match event {
         "keydown" if nsh_control => "key-down",
         "keyup" if nsh_control => "key-up",
+        "press" if modifiers.contains(&"right") => "context-menu",
+        "press" if modifiers.contains(&"middle") => "aux-click",
         _ => event,
     }
 }
@@ -1918,6 +1975,7 @@ fn listener_modifiers(event: &str, modifiers: &[&str]) -> Result<Option<String>,
     let mut parts = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     let mut mods = Vec::new();
+    let mut button = None;
     for &m in modifiers {
         match m {
             "once" => parts.push("once: true".to_owned()),
@@ -1938,15 +1996,29 @@ fn listener_modifiers(event: &str, modifiers: &[&str]) -> Result<Option<String>,
             "shift" => mods.push("\"shift\""),
             "meta" => mods.push("\"platform\""),
             "exact" => parts.push("exact: true".to_owned()),
-            "self" | "capture" | "passive" | "native" | "middle" => {
-                return Err(format!(
-                    "the event modifier `.{m}` is not supported: NSH events have no target or phase to choose"
-                ));
+            // A hint that the listener does not prevent scrolling: NSH's never can.
+            "passive" => {}
+            "self" => {
+                return Err("`.self` is not supported: NSH's events do not say which view they began on, and a press on a view inside this one that hears no press reaches this one. Give the inner views a bare `@press.stop` to keep their presses".into());
+            }
+            "capture" => {
+                return Err("`.capture` is not supported: NSH's events reach their listener without a capture phase".into());
+            }
+            "native" => {
+                return Err("`.native` is gone in Vue 3: a component's listeners on its root element fall through without it".into());
             }
             key if key_event => keys.extend(key_names(key)),
-            "left" | "right" => {
+            // A press is the primary button's.
+            "left" if event == "press" => {}
+            // `@press.right` is `@context-menu` (`dom_event`).
+            "right" if event == "context-menu" => {}
+            "middle" if event == "aux-click" => button = Some("middle"),
+            "left" | "right" | "middle" if matches!(event, "mouse-up" | "aux-click") => {
+                button = Some(m);
+            }
+            "left" | "right" | "middle" => {
                 return Err(format!(
-                    "the event modifier `.{m}` is not supported on @{event}: NSH's presses do not say which mouse button"
+                    "the mouse button modifier `.{m}` is for @press, @mouse-up and @aux-click, not @{event}"
                 ));
             }
             key => {
@@ -1962,6 +2034,9 @@ fn listener_modifiers(event: &str, modifiers: &[&str]) -> Result<Option<String>,
     }
     if !mods.is_empty() {
         parts.push(format!("mods: [{}]", mods.join(", ")));
+    }
+    if let Some(button) = button {
+        parts.push(format!("button: {}", json(button)));
     }
     Ok((!parts.is_empty()).then(|| format!("{{ {} }}", parts.join(", "))))
 }
@@ -2230,7 +2305,7 @@ fn param_names(params: &str) -> Option<Vec<String>> {
     Some(names)
 }
 
-fn is_identifier(name: &str) -> bool {
+pub(crate) fn is_identifier(name: &str) -> bool {
     name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$')
         && name
             .chars()
@@ -2251,6 +2326,36 @@ pub(crate) fn pascal(name: &str) -> String {
 }
 
 /// `read-only` → `readOnly`.
+/// A static `style="..."` as an NSH style object literal: each `name: value`
+/// declaration a camelCase key, with a number (`12`, `12px`, `0.5`) as a
+/// number of points and any other value (`red`, `50%`, `1px solid red`) as a
+/// string. Whether NSH takes the key and value is the type checker's to say.
+fn style_object(css: &str) -> Result<String, String> {
+    let mut entries = Vec::new();
+    for declaration in css.split(';').map(str::trim).filter(|d| !d.is_empty()) {
+        let Some((name, value)) = declaration.split_once(':') else {
+            return Err(format!("`{declaration}` in the style string is not a `name: value` declaration"));
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.starts_with("--") {
+            return Err(format!("the CSS variable `{name}` is not supported: NSH styles have no variables; bind a value with `:style`"));
+        }
+        if value.ends_with("!important") {
+            return Err("`!important` is not supported: NSH has no cascade for it to win".into());
+        }
+        if name.is_empty() || value.is_empty() {
+            return Err(format!("`{declaration}` in the style string is not a `name: value` declaration"));
+        }
+        let number = value.strip_suffix("px").unwrap_or(value);
+        let value = match number.parse::<f64>() {
+            Ok(n) if n.is_finite() && !number.starts_with('+') => number.to_owned(),
+            _ => json(value),
+        };
+        entries.push(format!("{}: {value}", camel(name)));
+    }
+    Ok(format!("{{ {} }}", entries.join(", ")))
+}
+
 pub(crate) fn camel(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;

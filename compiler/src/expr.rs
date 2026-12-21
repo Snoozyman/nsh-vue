@@ -37,6 +37,9 @@ pub(crate) struct Scope<'a> {
     pub bindings: &'a HashMap<String, Kind>,
     /// The template's own names, innermost last.
     pub locals: &'a [(String, Local)],
+    /// The props the script takes apart under another name (`label` for
+    /// `aria-label`), by name.
+    pub props: &'a HashMap<String, String>,
 }
 
 impl Scope<'_> {
@@ -268,7 +271,11 @@ pub(crate) fn rewrite(
                                 ),
                             ));
                         }
-                        Some(format!("__props.{name}"))
+                        Some(match scope.props.get(name) {
+                            Some(key) if crate::codegen::is_identifier(key) => format!("__props.{key}"),
+                            Some(key) => format!("__props[{}]", serde_json::Value::String(key.clone())),
+                            None => format!("__props.{name}"),
+                        })
                     }
                 },
             };
@@ -364,6 +371,7 @@ mod tests {
         let scope = Scope {
             bindings: &bindings,
             locals: &locals,
+            props: &HashMap::new(),
         };
         rewrite(expr, 0, &scope, mode).unwrap().code
     }
@@ -409,6 +417,7 @@ mod tests {
         let scope = Scope {
             bindings: &bindings,
             locals: &[],
+            props: &HashMap::new(),
         };
         assert!(rewrite("title = 'x'", 0, &scope, Mode::Handler).is_err());
     }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Text, View } from "nsh";
 import { Button, Input } from "nsh/base";
-import { nextTick, ref } from "vue";
+import { computed, nextTick, ref } from "vue";
 import Card from "./Card.vue";
 import Probe from "./Probe.vue";
 import Patterns from "./Patterns.vue";
@@ -12,22 +12,26 @@ import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
 import Moving from "./Moving.vue";
 import Kept from "./Kept.vue";
+import Lifecycle from "./Lifecycle.vue";
 import Refs from "./Refs.vue";
 import Updated from "./Updated.vue";
 import Section from "./Section.vue";
+import Badge from "./Badge.vue";
 import Errors from "./Errors.vue";
 import Stores from "./Stores.vue";
 import Routed from "./Routed.vue";
 import Tab from "./Tab.vue";
 import Tabs from "./Tabs.vue";
-import { made, updates } from "./probe";
+import { lifecycle, made, updates } from "./probe";
 
 const shown = ref(true);
 const open = ref(false);
 const found = ref("not yet");
 const field = ref();
+const heardLifecycle = computed(() => lifecycle.value.join(", "));
 const names = ["One", "Two", "Three", "Four"];
 const tabs = ref(["One"]);
+const clicks = ref(0);
 
 async function reveal() {
   open.value = true;
@@ -97,6 +101,19 @@ async function reveal() {
 
     <Section title="Transition and TransitionGroup" caption="NSH's native motions as elements enter and leave. A leaving element stays until its motion ends; list rows slide to their new places.">
       <Moving />
+    </Section>
+
+    <Section title="Destructured props and style strings" caption="const { label, count = 0 } = defineProps() reads each prop where it is used, so the badge follows its count; a style string, padding: 6px, is a style object.">
+      <View class="flex-row flex-wrap items-center gap-2">
+        <Badge label="Clicks" :count="clicks" tone="primary" />
+        <Badge label="Idle" />
+        <Button class="rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="clicks++"><Text>Click the badge</Text></Button>
+      </View>
+    </Section>
+
+    <Section title="Lifecycle and async components" caption="onBeforeMount runs after the setup, onBeforeUpdate as a change reaches the template; defineAsyncComponent loads a component when it first shows; useModel is defineModel from the props.">
+      <Lifecycle />
+      <Text class="text-sm text-muted-foreground">Heard: {{ heardLifecycle }}</Text>
     </Section>
 
     <Section title="KeepAlive" caption="Each pane stays made while the other shows, with its count; onActivated and onDeactivated hear it show and hide.">

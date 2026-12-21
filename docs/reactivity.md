@@ -6,19 +6,23 @@ Back to the [README](../README.md).
 
 Exported by `nsh-vue`:
 
-- `ref`, `shallowRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`
+- `ref`, `shallowRef`, `isRef`, `unref`, `toValue`, `toRef`, `toRefs`, `triggerRef` (runs a `shallowRef`'s readers again after its contents changed)
+- `customRef((track, trigger) => ({ get, set }))`: a ref whose reads and writes are yours (a debounced ref)
 - `reactive`, `isReactive`, `toRaw`, `shallowReactive` (its own keys only), `markRaw` (never made reactive)
-- `readonly` (reads the object as it changes, nested objects too; a write warns and changes nothing), `isReadonly`
+- `readonly` (reads the object as it changes, nested objects too; a write warns and changes nothing), `shallowReadonly` (its own keys only), `isReadonly`, `isProxy`
 - `computed` (a getter, or `{ get, set }`)
 - `watch` (a ref, a getter, a reactive object or an array of them; options `immediate`, `deep`, `once`; returns a stop function)
-- `watchEffect` (returns a stop function)
-- `onMounted`, `onUnmounted`, `onBeforeUnmount`
+- `watchEffect` (returns a stop function). `watchPostEffect` is the same: NSH runs effects once the views show what changed, as `flush: "post"` does. `watchSyncEffect` is also the same: NSH runs an effect when the change that started it is done (a handler, a `batch`), not inside the write itself as `flush: "sync"` does.
+- `effectScope()` (`run`, `stop`, `active`), `getCurrentScope`, `onScopeDispose`: the watchers made in `run` stop together, and the `onScopeDispose` callbacks run. A stopped watcher no longer runs; its effect stays until its component goes away. `onScopeDispose` in a setup, outside a scope, runs when the component goes away.
+- `onBeforeMount` (after the setup, before the views are made), `onMounted`, `onUnmounted`, `onBeforeUnmount`
+- `onBeforeUpdate`: as a change reaches the template, before the views show it, once per turn, with the state already changed. Like `onUpdated` (below), the component's own script imports it.
 - `onActivated` and `onDeactivated`, in a component a `<KeepAlive>` keeps (and in the components it makes): `onActivated` as it first shows and each time it shows again, `onDeactivated` each time it hides, and as it goes away while shown. Outside a `<KeepAlive>` they never run, as in Vue.
 - `onUpdated` runs after the component shows a change: a value its template reads changed, a `v-if` switched branch, a `v-for` gained or lost a row. NSH updates each value where it shows, so there is no re-render to hook: the changes of one turn run it once, a microtask later, when the views show them (as `nextTick` waits for), and the first render does not (that is `onMounted`). The component's own `<script setup>` imports it, since nsh-vue then watches that template; called from a composable whose component does not import it, it is an error. It watches the component's own elements: a value passed to a child `.vue` component is the child's to show, so a change there counts in the child, and the child reading its props does not count in the parent. As in Vue, a hook that writes state its own template reads updates the component again; after 100 such updates in a row nsh-vue stops with an error instead of looping forever.
 - `onErrorCaptured((err) => ...)`: what a component below throws (its setup, a binding of its template, an effect, a listener) goes to the hooks above it, nearest first; one that returns `false` stops it, and what failed is gone, so Vue's usual boundary component works (`<slot v-if="!error" />` with a `v-else` message). An error no hook stops goes on to the app. As in Vue, a component's own errors go to the components above it, not to its own hook, and the hook's `instance` is `null`. Each component below a hook runs in an NSH `ErrorBoundary`; the others pay nothing.
 - `nextTick` (a promise, or `nextTick(fn)`): NSH applies each write to the views at once, so after `open.value = true; await nextTick()` the `v-if` branch is made and its refs are set
-- `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`
-- Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`, `InjectionKey`, `Slots`
+- `provide(key, value)` and `inject(key, default?)`, `hasInjectionContext`, `useSlots`, `useModel(props, "name")` (`defineModel`'s ref from the props), `useId` (an id unique in the app)
+- `defineAsyncComponent(() => import("./Chart.vue"))`, or `{ loader, loadingComponent, errorComponent, delay, timeout }`: the component loads the first time it shows, nothing (or `loadingComponent`, after `delay`, 200 ms) until then. Without an `errorComponent`, a failed load goes to `onErrorCaptured`. `import("./X.vue")` reads the compiled file, as a static import does.
+- Types: `Ref`, `ComputedRef`, `MaybeRefOrGetter`, `WatchOptions`, `InjectionKey`, `Slots`, `EffectScope`, `AsyncComponentOptions`
 
 `import { ref } from "vue"` is also accepted in `.vue` files and rewritten to `nsh-vue`.
 

@@ -12,3 +12,6 @@ export const updates = ref(0);
 
 /** What the panes under `<KeepAlive>` heard: `onActivated` and `onDeactivated`, in order. */
 export const activations = ref<string[]>([]);
+
+/** What the Lifecycle card's hooks heard, in order. */
+export const lifecycle = ref<string[]>([]);

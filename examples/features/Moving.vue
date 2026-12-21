@@ -49,11 +49,9 @@ function reverse() {
       <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="bringBack"><Text>Bring a fruit back</Text></Button>
       <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="reverse"><Text>Reverse fruits</Text></Button>
     </View>
-    <View testID="fruits" class="gap-1 rounded-md bg-muted p-2">
-      <TransitionGroup enter="fadeInRight" leave="fadeOutLeft" move="spring" @after-leave="gone++">
-        <Text v-for="(fruit, i) in fruits" :key="fruit.id">{{ i + 1 }}. {{ fruit.name }}</Text>
-      </TransitionGroup>
-    </View>
+    <TransitionGroup tag="View" testID="fruits" class="gap-1 rounded-md bg-muted p-2" enter="fadeInRight" leave="fadeOutLeft" move="spring" @after-leave="gone++">
+      <Text v-for="(fruit, i) in fruits" :key="fruit.id">{{ i + 1 }}. {{ fruit.name }}</Text>
+    </TransitionGroup>
     <Text>Fruits gone: {{ gone }}</Text>
   </View>
 </template>

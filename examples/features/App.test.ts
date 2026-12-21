@@ -410,3 +410,32 @@ test("KeepAlive's max drops the component shown longest ago", async () => {
   await app.press("Show apples");
   await app.waitFor("Apples: 0");
 });
+
+test("onBeforeMount and onBeforeUpdate run in Vue's order; an async component loads when it first shows; useModel writes back", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Heard: before mount at 0, mounted");
+  await app.press("Count in lifecycle");
+  await app.waitFor("Lifecycle count: 1");
+  await app.waitFor("Heard: before mount at 0, mounted, before update at 1");
+  await app.press("Load the late card");
+  await app.waitFor("Late card: loaded");
+  await app.press("Switch off");
+  await app.waitFor("Lit: yes");
+  await app.waitFor("Switch on");
+});
+
+test("destructured props follow the parent's value, with their defaults", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Clicks: 0 (primary)");
+  await app.waitFor("Idle: 0 (muted)");
+  await app.press("Click the badge");
+  await app.waitFor("Clicks: 1 (primary)");
+});
+
+test("a press with the right or middle button runs that listener", async () => {
+  const app = await open("./App.tsx", { ...tall, platform: "linux" });
+  await app.rightClick("Click with any button");
+  await app.press("Click with any button", { button: "middle" });
+  await app.press("Click with any button");
+  await app.waitFor("Clicks: RML");
+});

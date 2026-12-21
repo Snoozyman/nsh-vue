@@ -125,7 +125,7 @@ fn unsupported_input_is_refused() {
             "<style> is not supported",
         ),
         (
-            "<script setup>\nconst { title } = defineProps<{ title: string }>()\n</script>",
+            "<script setup>\nconst [title] = defineProps<{ title: string }>()\n</script>",
             "do not take apart what defineProps() returns",
         ),
         (
@@ -141,8 +141,8 @@ fn unsupported_input_is_refused() {
             "the key modifier `.enter` is for @key-down and @key-up, not @press",
         ),
         (
-            "<script setup>import { View } from 'nsh'</script><template><View style=\"color: red\" /></template>",
-            "a style string is not supported",
+            "<script setup>import { View } from 'nsh'</script><template><View style=\"--gap: 4px\" /></template>",
+            "the CSS variable `--gap` is not supported",
         ),
         ("<template><Card /></template>", "<Card> is not imported"),
         (
@@ -548,6 +548,51 @@ fn event_modifiers_wrap_the_listener() {
 }
 
 #[test]
+fn destructured_props_read_their_props() {
+    let code = compile(
+        "Badge.vue",
+        "<script setup lang=\"ts\">\nimport { Text } from 'nsh'\nimport { computed } from 'nsh-vue'\nconst { label, count = 0, tone: color = 'gray' } = defineProps<{ label: string; count?: number; tone?: string }>()\nconst text = computed(() => `${label} ${count}`)\n</script>\n<template>\n  <Text :class=\"color\">{{ text }} {{ label }} {{ color }}</Text>\n</template>",
+    );
+    assert!(code.contains("const text = computed(() => `${__props.label} ${__props.count}`)"), "{code}");
+    assert!(code.contains("{ count: 0, tone: 'gray' }"), "{code}");
+    assert!(code.contains("__str(__props.label)"), "{code}");
+    assert!(code.contains("__str(__props.tone)"), "{code}");
+    assert!(code.contains("tone?: string"), "{code}");
+}
+
+#[test]
+fn a_style_string_is_a_style_object() {
+    let code = compile(
+        "Styled.vue",
+        "<script setup>\nimport { Text, View } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst dim = ref(false)\n</script>\n<template>\n  <View>\n    <Text style=\"color: red; font-size: 14px; opacity: .5; width: 50%;\">a</Text>\n    <Text style=\"padding: 4px\" :style=\"{ opacity: dim ? 0.5 : 1 }\">b</Text>\n  </View>\n</template>",
+    );
+    assert!(code.contains("<Text style={{ color: \"red\", fontSize: 14, opacity: .5, width: \"50%\" }}>"), "{code}");
+    assert!(code.contains("<Text style={[{ padding: 4 }, { opacity: dim.value ? 0.5 : 1 }, ]}>"), "{code}");
+}
+
+#[test]
+fn mouse_button_modifiers_pick_the_event() {
+    let code = compile(
+        "Buttons.vue",
+        "<script setup>\nimport { View } from 'nsh'\nimport { ref } from 'nsh-vue'\nconst n = ref(0)\n</script>\n<template>\n  <View @press.right=\"n++\" @press.middle=\"n--\" @press.left.passive=\"n = 0\" @mouse-up.right=\"n = 1\" />\n  <View @press.stop />\n</template>",
+    );
+    assert!(code.contains("onContextMenu={() => { n.value++\n}}"), "{code}");
+    assert!(code.contains("onAuxClick={function __l(...__args: any[]) { __fire(__l, 0, () => { n.value--\n}, { button: \"middle\" }, __args); }}"), "{code}");
+    assert!(code.contains("onPress={() => { n.value = 0\n}}"), "{code}");
+    assert!(code.contains("onMouseUp={function __l(...__args: any[]) { __fire(__l, 0, () => { n.value = 1\n}, { button: \"right\" }, __args); }}"), "{code}");
+    assert!(code.contains("<View onPress={() => {}} />"), "{code}");
+    for (source, message) in [
+        ("<View @press.capture=\"f\" />", "`.capture` is not supported"),
+        ("<View @press.self=\"f\" />", "`.self` is not supported"),
+        ("<View @press.native=\"f\" />", "`.native` is gone in Vue 3"),
+        ("<View @mouse-move.left=\"f\" />", "the mouse button modifier `.left` is for @press, @mouse-up and @aux-click, not @mouse-move"),
+    ] {
+        let source = format!("<script setup>import {{ View }} from 'nsh'</script><template>{source}</template>");
+        assert!(refuse(&source).contains(message), "{source}");
+    }
+}
+
+#[test]
 fn component_is_names_the_component_to_make() {
     let code = compile(
         "Switcher.vue",
@@ -694,12 +739,19 @@ fn transition_group_moves_the_rows_of_its_v_for() {
         &format!("{script}<template><TransitionGroup><Text v-for=\"{{ id, name }} in items\" :key=\"id\">{{{{ name }}}}</Text></TransitionGroup></template>"),
     );
     assert!(pattern.contains("{(__item2, __i3, __g1) => ("), "{pattern}");
+    // `tag`: the element the rows go in, with the group's other attributes.
+    let tagged = compile(
+        "Tagged.vue",
+        &format!("{}<template><View><TransitionGroup tag=\"View\" class=\"gap-2\" :style=\"{{ opacity: 1 }}\" enter=\"fadeIn\"><Text v-for=\"i in items\" :key=\"i.id\">A</Text></TransitionGroup></View></template>", script.replace("{ Text }", "{ Text, View }")),
+    );
+    assert!(tagged.contains("<View style={{ opacity: 1 }} class=\"gap-2\">\n        <__TransitionGroup enter=\"fadeIn\""), "{tagged}");
+    assert!(tagged.contains(")}</__TransitionGroup>\n      </View>"), "{tagged}");
 
     for (template, error) in [
         ("<TransitionGroup><Text>A</Text></TransitionGroup>", "<TransitionGroup> moves the rows of one `v-for`"),
         ("<TransitionGroup><Text v-for=\"i in 3\">A</Text></TransitionGroup>", "needs a `:key`"),
         ("<TransitionGroup><template v-for=\"i in 3\" :key=\"i\"><Text>A</Text></template></TransitionGroup>", "makes no one element to move per row"),
-        ("<TransitionGroup tag=\"View\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<TransitionGroup> makes no element of its own in nsh-vue"),
+        ("<TransitionGroup tag=\"ul\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<ul> is a browser element"),
         ("<TransitionGroup name=\"list\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "not CSS classes"),
         ("<TransitionGroup move=\"bounce\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "`move` is a layout animation"),
         ("<TransitionGroup @enter=\"n++\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup>", "<TransitionGroup> has no `enter` event"),
@@ -836,4 +888,13 @@ fn v_html_takes_an_element_with_nothing_in_it() {
         let shown = nsh_vue::render(&source, "H.vue", &errors);
         assert!(shown.contains(expected), "{template}: {shown}");
     }
+}
+
+#[test]
+fn a_dynamic_import_of_a_vue_file_reads_its_compiled_file() {
+    let code = compile(
+        "Page.vue",
+        "<script setup>\nimport { defineAsyncComponent } from \"vue\"\nconst Chart = defineAsyncComponent(() => import(\"./Chart.vue\"))\n</script>\n<template><Chart /></template>\n",
+    );
+    assert!(code.contains("defineAsyncComponent(() => import(\"./Chart\"))"), "{code}");
 }
