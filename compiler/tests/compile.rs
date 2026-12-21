@@ -914,7 +914,7 @@ fn pinia_imports_read_nsh_vue_s_stores() {
         "<script setup>\nimport { Text } from 'nsh'\nimport { storeToRefs } from 'pinia'\nimport { useCart } from './stores'\nconst { count } = storeToRefs(useCart())\n</script>\n<template><Text>{{ count }}</Text></template>",
     );
     assert!(
-        code.contains("import { storeToRefs } from \"nsh-vue\";"),
+        code.contains("import { storeToRefs } from \"nsh-vue/pinia\";"),
         "{code}"
     );
     let errors = refuse(
@@ -934,7 +934,7 @@ fn router_tags_and_vue_router_imports_are_nsh_vue_s() {
         "<script setup>\nimport { Text, View } from 'nsh'\nimport { useRoute } from 'vue-router'\nconst route = useRoute()\n</script>\n<template><View><router-link to=\"/about\" active-class=\"font-bold\"><Text>About</Text></router-link><RouterView class=\"flex-1\" /><Text>{{ route.path }}</Text></View></template>",
     );
     assert!(
-        code.contains("import { useRoute } from \"nsh-vue\";"),
+        code.contains("import { useRoute } from \"nsh-vue/router\";"),
         "{code}"
     );
     assert!(
@@ -943,7 +943,7 @@ fn router_tags_and_vue_router_imports_are_nsh_vue_s() {
     );
     assert!(code.contains("<__RouterView class=\"flex-1\" />"), "{code}");
     assert!(
-        code.contains("import { __RouterLink, __RouterView, "),
+        code.contains("import { __RouterLink, __RouterView } from \"nsh-vue/router\";"),
         "{code}"
     );
     // Imported, they are the user's own names.

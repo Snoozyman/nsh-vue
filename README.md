@@ -59,7 +59,7 @@ Text always sits inside `<Text>`, and colors are theme tokens. `examples/` has t
 
 ## How it works
 
-The compiler (`compiler/`, Rust on oxc) turns each `.vue` file into one NSH component: the template becomes NSH JSX (`v-if` → `<If>`, `v-for` → `<Each>`). The runtime (`runtime/index.ts`) puts Vue's reactivity API on NSH's signals. nsh-vue compiles ahead of time, so NSH needs no changes ([earlier proposal](https://github.com/longbridge/nsh/issues/4208)).
+The compiler (`compiler/`, Rust on oxc) turns each `.vue` file into one NSH component: the template becomes NSH JSX (`v-if` → `<If>`, `v-for` → `<Each>`). The runtime (`runtime/`) puts Vue's reactivity API on NSH's signals, with Pinia-style stores and the router as modules of their own (`nsh-vue/pinia`, `nsh-vue/router`). nsh-vue compiles ahead of time, so NSH needs no changes ([earlier proposal](https://github.com/longbridge/nsh/issues/4208)).
 
 ## License
 

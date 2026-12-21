@@ -236,6 +236,10 @@ const ROUTER_EXPORTS: &[&str] = &[
     "useRouter",
 ];
 pub(crate) const RUNTIME: &str = "nsh-vue";
+/// The runtime's stores (`runtime/pinia.ts`), what `"pinia"` reads.
+pub(crate) const RUNTIME_PINIA: &str = "nsh-vue/pinia";
+/// The runtime's router (`runtime/router.ts`), what `"vue-router"` reads.
+pub(crate) const RUNTIME_ROUTER: &str = "nsh-vue/router";
 
 /// What `nsh-vue` (`runtime/index.ts`) exports to apps: what an import
 /// from `"vue"` can name. A test keeps it the runtime's.
@@ -603,11 +607,17 @@ impl Reader<'_> {
             Statement::ImportDeclaration(import) => {
                 let source = import.source.value.as_str();
                 let ours = source == VUE || source == PINIA || source == VUE_ROUTER;
-                let from = if ours { RUNTIME } else { source };
+                let module = match source {
+                    PINIA => RUNTIME_PINIA,
+                    VUE_ROUTER => RUNTIME_ROUTER,
+                    _ => RUNTIME,
+                };
+                let from = if ours { module } else { source };
                 if ours {
-                    // `from "vue"` (and `"pinia"`, `"vue-router"`) reads `nsh-vue`'s exports.
+                    // `from "vue"` reads `nsh-vue`'s exports, `"pinia"` and
+                    // `"vue-router"` its modules of them.
                     self.edits
-                        .push((import.source.span, Some(format!("{RUNTIME:?}"))));
+                        .push((import.source.span, Some(format!("{module:?}"))));
                 } else if let Some(stem) = source.strip_suffix(".vue")
                     && source.starts_with('.')
                 {
@@ -620,7 +630,7 @@ impl Reader<'_> {
                 for specifier in import.specifiers.iter().flatten() {
                     let local = specifier.local().name.to_string();
                     if let ImportDeclarationSpecifier::ImportSpecifier(s) = specifier
-                        && from == RUNTIME
+                        && [RUNTIME, RUNTIME_PINIA, RUNTIME_ROUTER].contains(&from)
                         && let ModuleExportName::IdentifierName(imported) = &s.imported
                     {
                         let name = imported.name.as_str();
@@ -1372,32 +1382,38 @@ mod tests {
         script.body.iter().map(|(_, t)| t.as_str()).collect()
     }
 
-    #[test]
-    fn runtime_exports_are_the_runtime_s() {
-        let runtime = include_str!("../../runtime/index.ts");
-        let mut exported: Vec<&str> = runtime
+    /// The names a runtime file exports to apps: not the `__` ones, which
+    /// are the compiler's and the runtime's own.
+    fn exports(source: &str) -> Vec<&str> {
+        let mut exported: Vec<&str> = source
             .lines()
             .flat_map(|l| {
                 let Some(rest) = l.strip_prefix("export ") else {
                     return Vec::new();
                 };
                 let rest = rest.strip_prefix("declare ").unwrap_or(rest);
-                let Some((_, rest)) = rest.split_once(' ') else {
-                    return Vec::new();
-                };
-                // `export type { Component };`: the names it re-exports.
+                let rest = rest
+                    .strip_prefix("type {")
+                    .map_or(rest, |r| &rest[rest.len() - r.len() - 1..]);
+                // `export { a, b as c };`, `export type { Component };`: the
+                // names it exports, under their new names.
                 let names: Vec<&str> = match rest.strip_prefix('{') {
                     Some(list) => list
                         .split('}')
                         .next()
                         .unwrap_or("")
                         .split(',')
-                        .map(str::trim)
+                        .map(|n| n.rsplit(" as ").next().unwrap_or(n).trim())
+                        .map(|n| n.strip_prefix("type ").unwrap_or(n))
                         .collect(),
-                    None => rest
-                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                        .take(1)
-                        .collect(),
+                    None => {
+                        let Some((_, rest)) = rest.split_once(' ') else {
+                            return Vec::new();
+                        };
+                        rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                            .take(1)
+                            .collect()
+                    }
                 };
                 names
                     .into_iter()
@@ -1407,9 +1423,37 @@ mod tests {
             .collect();
         exported.sort_unstable();
         exported.dedup();
-        let mut listed = RUNTIME_EXPORTS.to_vec();
-        listed.sort_unstable();
-        assert_eq!(listed, exported);
+        exported
+    }
+
+    #[test]
+    fn runtime_exports_are_the_runtime_s() {
+        let pinia = exports(include_str!("../../runtime/pinia.ts"));
+        let router = exports(include_str!("../../runtime/router.ts"));
+        let mut all = exports(include_str!("../../runtime/core.ts"));
+        all.extend(&pinia);
+        all.extend(&router);
+        all.sort_unstable();
+        // `nsh-vue` is the three files.
+        assert_eq!(
+            include_str!("../../runtime/index.ts")
+                .lines()
+                .filter(|l| l.starts_with("export"))
+                .collect::<Vec<_>>(),
+            [
+                "export * from \"./core\";",
+                "export * from \"./pinia\";",
+                "export * from \"./router\";"
+            ]
+        );
+        let sorted = |names: &[&'static str]| {
+            let mut names = names.to_vec();
+            names.sort_unstable();
+            names
+        };
+        assert_eq!(sorted(RUNTIME_EXPORTS), all);
+        assert_eq!(sorted(PINIA_EXPORTS), pinia);
+        assert_eq!(sorted(ROUTER_EXPORTS), router);
     }
 
     #[test]

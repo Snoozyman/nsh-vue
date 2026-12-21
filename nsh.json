@@ -3,6 +3,8 @@
   "version": "0.4.0",
   "nsh": ">=0.8",
   "exports": {
-    "nsh-vue": "runtime/index.ts"
+    "nsh-vue": "runtime/index.ts",
+    "nsh-vue/pinia": "runtime/pinia.ts",
+    "nsh-vue/router": "runtime/router.ts"
   }
 }

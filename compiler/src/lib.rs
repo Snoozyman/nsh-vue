@@ -15,7 +15,8 @@
 //! NSH components run once, as `<script setup>` does: the template's
 //! expressions become NSH bindings, which run again when the refs they read
 //! change. There is no virtual DOM and no Vue runtime; refs are NSH signals
-//! (the `nsh-vue` module, `runtime/index.ts`).
+//! (the `nsh-vue` module, `runtime/index.ts`, with `nsh-vue/pinia` and
+//! `nsh-vue/router`).
 
 pub mod check;
 mod codegen;

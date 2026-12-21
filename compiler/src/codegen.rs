@@ -362,13 +362,20 @@ pub(crate) fn generate(
     if g.spreads_attrs || g.reads_attrs || setup.uses_attrs {
         g.helpers.insert("__attrsOf");
     }
-    if !g.helpers.is_empty() {
-        let list: Vec<&str> = g.helpers.iter().copied().collect();
-        out.push(&format!(
-            "import {{ {} }} from {:?};\n",
-            list.join(", "),
-            script::RUNTIME
-        ));
+    // `<RouterView>` and `<RouterLink>` come from the router's module, so a
+    // component without them does not import it.
+    let (router, core): (Vec<&str>, Vec<&str>) = g
+        .helpers
+        .iter()
+        .copied()
+        .partition(|h| h.starts_with("__Router"));
+    for (list, module) in [(core, script::RUNTIME), (router, script::RUNTIME_ROUTER)] {
+        if !list.is_empty() {
+            out.push(&format!(
+                "import {{ {} }} from {module:?};\n",
+                list.join(", ")
+            ));
+        }
     }
     // Its name, which `<KeepAlive include>` reads, kept from a minifier.
     out.push(&format!("\n{name}.__name = {name:?};"));

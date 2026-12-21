@@ -38,7 +38,7 @@ Vue's other script API is an error that says what to use instead: `getCurrentIns
 
 ## Stores
 
-`defineStore` and `storeToRefs` are Pinia's, on nsh-vue's refs, with no plugin to install. Import them from `"pinia"` (in a `.ts` store file, add `"pinia": "nsh-vue"` to `nsh.json`'s `resolve.alias`) or from `nsh-vue`:
+`defineStore` and `storeToRefs` are Pinia's, on nsh-vue's refs, with no plugin to install. Import them from `"pinia"`, which a `.vue` file reads as the `nsh-vue/pinia` module (in a `.ts` store file, add `"pinia": "nsh-vue/pinia"` to `nsh.json`'s `resolve.alias`), or from `nsh-vue`, which exports them too:
 
 ```ts
 // stores.ts
@@ -61,7 +61,7 @@ The store is made when `defineStore` runs, at its module's top level, so its `co
 
 ## Routing
 
-vue-router's everyday API runs on NSH's own navigation: `<RouterView>` is a `NavStack`, so pages push and go back natively (the header's back button, swipe back, Android's back, the browser's back). Import from `"vue-router"` (in a `.ts` file, add `"vue-router": "nsh-vue"` to `nsh.json`'s `resolve.alias`) or from `nsh-vue`:
+vue-router's everyday API runs on NSH's own navigation: `<RouterView>` is a `NavStack`, so pages push and go back natively (the header's back button, swipe back, Android's back, the browser's back). Import from `"vue-router"`, which a `.vue` file reads as the `nsh-vue/router` module (in a `.ts` file, add `"vue-router": "nsh-vue/router"` to `nsh.json`'s `resolve.alias`), or from `nsh-vue`, which exports it too:
 
 ```ts
 // router.ts, which App.vue imports (`import "./router"`) so the router is made before the pages show
