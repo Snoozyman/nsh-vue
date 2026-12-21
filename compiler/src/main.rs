@@ -305,8 +305,12 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
     exit_code(Some(output.status))
 }
 
-/// Where `nsh-vue init` takes the runtime from without `--runtime`.
-const RUNTIME: &str = "github:Snoozyman/nsh-vue";
+/// Where `nsh-vue init` takes the runtime from without `--runtime`, at
+/// this compiler's minor version (`@^0.4.0`): the runtime the compiled
+/// files are written for.
+fn runtime_source() -> String {
+    format!("github:Snoozyman/nsh-vue@^{}", env!("CARGO_PKG_VERSION"))
+}
 
 /// The app `nsh-vue init` writes: `nsh init`'s counter, as a `.vue` file.
 const STARTER_APP: &str = r#"<script setup lang="ts">
@@ -387,8 +391,9 @@ fn init(args: &[&str]) -> ExitCode {
     };
     if dir.join("nsh.json").exists() {
         eprintln!(
-            "{} already has an app (nsh.json); to write its components as .vue files, add the runtime: `nsh add {RUNTIME}`",
-            dir.display()
+            "{} already has an app (nsh.json); to write its components as .vue files, add the runtime: `nsh add {}`",
+            dir.display(),
+            runtime_source()
         );
         return ExitCode::from(1);
     }
@@ -454,8 +459,8 @@ fn init(args: &[&str]) -> ExitCode {
             format!("--path {}", path.display())
         }
         None => {
-            add.arg(RUNTIME);
-            RUNTIME.to_string()
+            add.arg(runtime_source());
+            runtime_source()
         }
     };
     match add.status() {

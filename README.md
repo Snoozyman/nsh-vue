@@ -9,7 +9,7 @@ It is an option. TSX apps are unaffected. An app can be all `.vue` files, with `
 Two parts: the runtime, a TSX nshm the compiled files import, and the `nsh-vue` compiler, a command.
 
 ```sh
-nsh add github:Snoozyman/nsh-vue                                          # the runtime
+nsh add github:Snoozyman/nsh-vue@^0.4.0                                   # the runtime
 cargo install --git https://github.com/Snoozyman/nsh-vue nsh-vue          # the compiler
 ```
 
@@ -20,7 +20,7 @@ nsh-vue init my-app        # `nsh init`, the runtime added, App.vue and App.test
 cd my-app && nsh-vue dev
 ```
 
-- It runs `nsh init` for a TSX app (`--name` passes on to it), then `nsh add github:Snoozyman/nsh-vue`. `--runtime <dir>` adds a checkout of nsh-vue by path instead.
+- It runs `nsh init` for a TSX app (`--name` passes on to it), then `nsh add github:Snoozyman/nsh-vue@^0.4.0`, the runtime at its own minor version. `--runtime <dir>` adds a checkout of nsh-vue by path instead.
 - `nsh init`'s `App.tsx` and `App.test.tsx` give way to `App.vue`, the same counter, and `App.test.ts`; `/App.tsx`, now compiled, goes in `.gitignore`. It writes `nsh-vue.json` with `"outDir": ".nsh-vue/out"`, so the other compiled files stay out of the app's folders and out of git ([Setting up an app](docs/setup.md#compiled-files-in-a-folder-of-their-own)). A hand-written `App.tsx` that was in the folder before is kept and stays the app.
 - A folder that is an app already (`nsh.json`) is refused: add the runtime to it with `nsh add` instead.
 
