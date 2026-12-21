@@ -8,12 +8,14 @@ import Cells from "./cells/App.vue";
 import ConditionalsAndLoops from "./conditionals-and-loops/App.vue";
 import Counter from "./counter/App.vue";
 import Crud from "./crud/App.vue";
+import FetchingData from "./fetching-data/App.vue";
 import FlightBooker from "./flight-booker/App.vue";
 import FormBindings from "./form-bindings/App.vue";
 import Grid from "./grid/App.vue";
 import HandlingInput from "./handling-input/App.vue";
 import HelloWorld from "./hello-world/App.vue";
 import ListTransition from "./list-transition/App.vue";
+import Markdown from "./markdown/App.vue";
 import Modal from "./modal/App.vue";
 import SimpleComponent from "./simple-component/App.vue";
 import TemperatureConverter from "./temperature-converter/App.vue";
@@ -28,6 +30,8 @@ const examples = [
   { name: "Conditionals and Loops", App: ConditionalsAndLoops },
   { name: "Form Bindings", App: FormBindings },
   { name: "Simple Component", App: SimpleComponent },
+  { name: "Markdown Editor", App: Markdown },
+  { name: "Fetching Data", App: FetchingData },
   { name: "Tree View", App: Tree },
   { name: "Grid", App: Grid },
   { name: "Modal with Transitions", App: Modal },

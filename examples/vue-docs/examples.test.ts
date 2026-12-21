@@ -1,9 +1,9 @@
-import { open, test } from "nsh/test";
+import { open, type OpenOptions, test } from "nsh/test";
 
-/** One example alone: its `App.vue`, named after its folder (`counter/App.vue` is `CounterApp`). */
-function example(folder: string) {
+/** One example alone: its `App.vue`, named after its folder (`counter/App.vue` is `CounterApp`), with `options` (its `network`, say) for `open`. */
+function example(folder: string, options: Omit<OpenOptions, "host"> = {}) {
   const name = folder.replace(/(^|-)(\w)/g, (_, __, c: string) => c.toUpperCase()) + "App";
-  return open("./.nsh-vue/mount.tsx", { host: { params: { component: name } } });
+  return open("./.nsh-vue/mount.tsx", { ...options, host: { params: { component: name } } });
 }
 
 test("hello-world", async () => {
@@ -117,6 +117,44 @@ test("simple-component", async () => {
   const app = await example("simple-component");
   await app.waitFor("Vegetables");
   await app.waitFor("Whatever else humans are supposed to eat");
+});
+
+test("markdown", async () => {
+  const app = await example("markdown", { platform: "linux" });
+  // `# hello` as a heading, through marked and v-html's TextView.
+  await app.waitFor("hello");
+  await app.type("text:# hello", "\n\nSome **bold** text and a [link](https://vuejs.org).\n\n- one\n- two");
+  // A paragraph with its bold and link, and a list, as NSH's TextView shows them.
+  await app.waitFor("Some bold text and a link.");
+  await app.waitFor("one");
+  await app.waitFor("two");
+});
+
+test("fetching-data", async () => {
+  // GitHub's API, as the app asks it: three commits of the branch picked.
+  const commit = (sha: string, message: string, name: string) => ({
+    sha,
+    html_url: `https://github.com/vuejs/core/commit/${sha}`,
+    author: { html_url: `https://github.com/${name}` },
+    commit: { message, author: { name, date: "2026-12-01T10:00:00Z" } },
+  });
+  const api = "https://api.github.com/repos/vuejs/core/commits?per_page=3&sha=";
+  const app = await example("fetching-data", {
+    network: {
+      [`${api}main`]: { body: [commit("a1b2c3d4e5", "fix: the main fix\n\nlonger text", "yyx990803")] },
+      [`${api}minor`]: { body: [commit("f6e5d4c3b2", "feat: a minor feature", "edison1105")] },
+    },
+  });
+  await app.waitFor("vuejs/core@main");
+  await app.waitFor("a1b2c3d");
+  await app.waitFor("- fix: the main fix");
+  await app.waitFor("2026-12-01 10:00:00 ");
+  await app.press("minor");
+  await app.waitFor("vuejs/core@minor");
+  await app.waitFor("- feat: a minor feature");
+  await app.press("edison1105");
+  const opened = app.openedUrls();
+  if (opened.at(-1) !== "https://github.com/edison1105") throw new Error(`opened ${opened}`);
 });
 
 test("tree", async () => {
