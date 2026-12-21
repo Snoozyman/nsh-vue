@@ -3,9 +3,7 @@
 // its `vueCompilerOptions.lib` (here `nsh-vue/volar`). There is no Vue at
 // run time: the compiled `.tsx` files import `nsh-vue`.
 export * from "nsh-vue";
-import type { ComputedRef, Ref } from "nsh-vue";
-
-export type PropType<T> = { (): T } | { new (...args: never[]): T };
+import type { Component, PropType, Ref } from "nsh-vue";
 
 type InferType<C> = C extends StringConstructor
   ? string
@@ -28,11 +26,6 @@ export type ExtractPropTypes<O> = {
 };
 export type ExtractPublicPropTypes<O> = ExtractPropTypes<O>;
 
-export type ShallowRef<T = any> = Ref<T>;
-export type ShallowUnwrapRef<T> = {
-  [K in keyof T]: T[K] extends Ref<infer V> | ComputedRef<infer V> ? V : T[K];
-};
-
 export interface PublicProps {}
 export interface VNodeProps {}
 export interface AllowedComponentProps {}
@@ -53,7 +46,10 @@ export const KeepAlive: unknown;
 export const Suspense: unknown;
 export const Teleport: unknown;
 
-export function defineComponent<T>(options: T): T;
+// What Volar makes of a `.vue` file: an NSH component, as the compiler
+// makes it, taking the props the file declares.
+export function defineComponent<P>(options: { __typeProps: P }): Component<P>;
+export function defineComponent<T>(options: T): Component<any>;
 
 // The `<script setup>` macros, which the compiler replaces.
 export function defineProps<T>(): Readonly<T>;

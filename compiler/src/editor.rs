@@ -185,7 +185,13 @@ fn declarations(root: &Path) -> String {
     // Aliases of modules (`"vue": "nsh-vue"`). One of a file of the app
     // (`#components`) cannot be re-exported from a declaration: TypeScript
     // takes no relative path there.
-    for (alias, module) in aliases(root)
+    let mut aliases = aliases(root);
+    // `.vue` files import `"vue"`, which the compiler reads as `nsh-vue`
+    // whether `nsh.json` aliases it or not.
+    if !aliases.iter().any(|(alias, _)| alias == "vue") {
+        aliases.insert(0, ("vue".to_owned(), "nsh-vue".to_owned()));
+    }
+    for (alias, module) in aliases
         .into_iter()
         .filter(|(_, m)| !(m.starts_with("./") || m.starts_with("../")))
     {
@@ -359,6 +365,11 @@ mod tests {
                 .contains("declare module \"nsh-vue/volar\" {\n  export * from \"nsh-vue\";")
         );
         assert!(declarations.contains("  export function defineProps<T>(): Readonly<T>;"));
+        // Once only, though `nsh.json` aliases it.
+        assert_eq!(declarations.matches("declare module \"vue\"").count(), 1);
+        // Without the alias, `.vue` files still import `"vue"` as `nsh-vue`.
+        std::fs::write(d.join("nsh.json"), "{}").unwrap();
+        assert!(super::declarations(&d).contains("declare module \"vue\" {\n  export * from \"nsh-vue\";\n}"));
         let tsconfig: Value =
             serde_json::from_str(&std::fs::read_to_string(d.join("tsconfig.json")).unwrap())
                 .unwrap();
