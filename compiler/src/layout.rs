@@ -72,15 +72,23 @@ impl Layout {
     fn parse(root: &Path, text: &str) -> Result<Self, String> {
         let value: Value = serde_json::from_str(text).map_err(|e| format!("{CONFIG}: {e}"))?;
         let Some(settings) = value.as_object() else {
-            return Err(format!("{CONFIG}: expected an object, such as {{ \"outDir\": \".nsh-vue/out\" }}"));
+            return Err(format!(
+                "{CONFIG}: expected an object, such as {{ \"outDir\": \".nsh-vue/out\" }}"
+            ));
         };
         if let Some(key) = settings.keys().find(|k| *k != "outDir") {
-            return Err(format!("{CONFIG}: unknown key `{key}` (nsh-vue reads `outDir`)"));
+            return Err(format!(
+                "{CONFIG}: unknown key `{key}` (nsh-vue reads `outDir`)"
+            ));
         }
         let out_dir = match settings.get("outDir") {
             None | Some(Value::Null) => None,
             Some(Value::String(dir)) => Some(out_dir(dir)?),
-            Some(_) => return Err(format!("{CONFIG}: `outDir` is a directory's path, a string")),
+            Some(_) => {
+                return Err(format!(
+                    "{CONFIG}: `outDir` is a directory's path, a string"
+                ));
+            }
         };
         Ok(Self {
             root: root.to_path_buf(),
@@ -107,7 +115,8 @@ impl Layout {
             return false;
         }
         let app = self.root.join("App.tsx");
-        let hand_written = std::fs::read_to_string(&app).is_ok_and(|s| !s.starts_with(crate::HEADER));
+        let hand_written =
+            std::fs::read_to_string(&app).is_ok_and(|s| !s.starts_with(crate::HEADER));
         let named = std::fs::read_to_string(self.root.join("nsh.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -314,15 +323,21 @@ mod tests {
 
     #[test]
     fn reads_the_out_dir() {
-        assert_eq!(layout("./.nsh-vue/out/").out_dir(), Some(Path::new(".nsh-vue/out")));
+        assert_eq!(
+            layout("./.nsh-vue/out/").out_dir(),
+            Some(Path::new(".nsh-vue/out"))
+        );
         for bad in ["../out", "/tmp/out", ".", ""] {
-            let error = Layout::parse(Path::new("."), &format!("{{ \"outDir\": {bad:?} }}"))
-                .unwrap_err();
+            let error =
+                Layout::parse(Path::new("."), &format!("{{ \"outDir\": {bad:?} }}")).unwrap_err();
             assert!(error.contains("a directory in the app"), "{bad}: {error}");
         }
         let error = Layout::parse(Path::new("."), "{ \"outdir\": \"x\" }").unwrap_err();
         assert!(error.contains("unknown key `outdir`"), "{error}");
-        assert_eq!(Layout::parse(Path::new("."), "{}").unwrap(), Layout::beside(Path::new(".")));
+        assert_eq!(
+            Layout::parse(Path::new("."), "{}").unwrap(),
+            Layout::beside(Path::new("."))
+        );
     }
 
     #[test]
@@ -340,7 +355,10 @@ mod tests {
         assert!(!out.in_out_dir(Path::new("./screens/Home.tsx")));
         assert_eq!(out.back(vue).as_deref(), Some("../../../screens/"));
         assert_eq!(out.back(Path::new("./Main.vue")).as_deref(), Some("../../"));
-        assert_eq!(layout("gen").back(Path::new("./Main.vue")).as_deref(), Some("../"));
+        assert_eq!(
+            layout("gen").back(Path::new("./Main.vue")).as_deref(),
+            Some("../")
+        );
         // `App.vue` beside `nsh.json`, with no other entry here: it is the app, compiled
         // to NSH's entry beside it, mounted.
         let app = Path::new("./App.vue");
@@ -361,11 +379,26 @@ mod tests {
             PathBuf::from("./screens/Home.vue"),
             PathBuf::from("./widgets/Home.vue"),
         ]);
-        assert!(index.contains("export { default as ScreensHome } from \"./out/screens/Home\";\n"), "{index}");
-        assert!(index.contains("export { default as WidgetsHome } from \"./out/widgets/Home\";\n"), "{index}");
-        assert!(index.contains("export { default as TodoRow } from \"./out/todo-row\";\n"), "{index}");
-        assert!(types.contains("declare module \"#components\" {\n"), "{types}");
-        assert!(types.contains("  export const TodoRow: typeof import(\"./out/todo-row\").default;\n"), "{types}");
+        assert!(
+            index.contains("export { default as ScreensHome } from \"./out/screens/Home\";\n"),
+            "{index}"
+        );
+        assert!(
+            index.contains("export { default as WidgetsHome } from \"./out/widgets/Home\";\n"),
+            "{index}"
+        );
+        assert!(
+            index.contains("export { default as TodoRow } from \"./out/todo-row\";\n"),
+            "{index}"
+        );
+        assert!(
+            types.contains("declare module \"#components\" {\n"),
+            "{types}"
+        );
+        assert!(
+            types.contains("  export const TodoRow: typeof import(\"./out/todo-row\").default;\n"),
+            "{types}"
+        );
         // An outDir outside `.nsh-vue/`.
         let (index, _) = layout("gen").index(&[PathBuf::from("./Card.vue")]);
         assert!(index.contains("from \"../gen/Card\";"), "{index}");

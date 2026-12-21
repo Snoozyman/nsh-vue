@@ -123,7 +123,11 @@ fn with_alias(text: &str) -> Result<String, String> {
         )
     };
     let parsed: Value = serde_json::from_str(text).map_err(|_| manual())?;
-    if parsed.pointer("/resolve/alias").and_then(|a| a.get(layout::ALIAS)).is_some() {
+    if parsed
+        .pointer("/resolve/alias")
+        .and_then(|a| a.get(layout::ALIAS))
+        .is_some()
+    {
         return Ok(text.to_owned());
     }
     // Inserts `entry` as the first member of the object whose key is the
@@ -369,7 +373,10 @@ mod tests {
         assert_eq!(declarations.matches("declare module \"vue\"").count(), 1);
         // Without the alias, `.vue` files still import `"vue"` as `nsh-vue`.
         std::fs::write(d.join("nsh.json"), "{}").unwrap();
-        assert!(super::declarations(&d).contains("declare module \"vue\" {\n  export * from \"nsh-vue\";\n}"));
+        assert!(
+            super::declarations(&d)
+                .contains("declare module \"vue\" {\n  export * from \"nsh-vue\";\n}")
+        );
         let tsconfig: Value =
             serde_json::from_str(&std::fs::read_to_string(d.join("tsconfig.json")).unwrap())
                 .unwrap();
@@ -396,17 +403,28 @@ mod tests {
         // A `resolve` without `alias`, an empty `alias`, and one with others.
         let v = alias("{\n  \"resolve\": { \"conditions\": [\"x\"] }\n}\n");
         assert_eq!(v["resolve"]["conditions"][0], "x");
-        assert_eq!(v["resolve"]["alias"]["#components"], "./.nsh-vue/components.ts");
+        assert_eq!(
+            v["resolve"]["alias"]["#components"],
+            "./.nsh-vue/components.ts"
+        );
         let v = alias("{ \"resolve\": { \"alias\": {} } }");
-        assert_eq!(v["resolve"]["alias"]["#components"], "./.nsh-vue/components.ts");
-        let multi = "{\n  \"resolve\": {\n    \"alias\": {\n      \"vue\": \"nsh-vue\"\n    }\n  }\n}\n";
+        assert_eq!(
+            v["resolve"]["alias"]["#components"],
+            "./.nsh-vue/components.ts"
+        );
+        let multi =
+            "{\n  \"resolve\": {\n    \"alias\": {\n      \"vue\": \"nsh-vue\"\n    }\n  }\n}\n";
         let changed = with_alias(multi).unwrap();
         assert!(
             changed.contains("\"alias\": {\n      \"#components\": \"./.nsh-vue/components.ts\",\n      \"vue\": \"nsh-vue\""),
             "{changed}"
         );
         // Not JSON: the user adds it.
-        assert!(with_alias("{ oops").unwrap_err().contains("add { \"#components\""));
+        assert!(
+            with_alias("{ oops")
+                .unwrap_err()
+                .contains("add { \"#components\"")
+        );
     }
 
     #[test]
@@ -418,7 +436,11 @@ mod tests {
         std::fs::write(d.join(layout::CONFIG), "{ \"outDir\": \".nsh-vue/out\" }").unwrap();
         let report = sync(&d);
         assert!(report.notes.is_empty(), "{report:?}");
-        assert!(report.written.contains(&"nsh.json (added the #components alias)".to_owned()));
+        assert!(
+            report
+                .written
+                .contains(&"nsh.json (added the #components alias)".to_owned())
+        );
         let tsconfig = std::fs::read_to_string(d.join("tsconfig.json")).unwrap();
         assert!(
             tsconfig.contains("\".nsh-vue/volar.d.ts\", \".nsh-vue/components.d.ts\""),

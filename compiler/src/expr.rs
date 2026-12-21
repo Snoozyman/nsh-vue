@@ -272,8 +272,12 @@ pub(crate) fn rewrite(
                             ));
                         }
                         Some(match scope.props.get(name) {
-                            Some(key) if crate::codegen::is_identifier(key) => format!("__props.{key}"),
-                            Some(key) => format!("__props[{}]", serde_json::Value::String(key.clone())),
+                            Some(key) if crate::codegen::is_identifier(key) => {
+                                format!("__props.{key}")
+                            }
+                            Some(key) => {
+                                format!("__props[{}]", serde_json::Value::String(key.clone()))
+                            }
                             None => format!("__props.{name}"),
                         })
                     }

@@ -41,8 +41,14 @@ pub fn compile_file(
         std::fs::read_to_string(vue).map_err(|e| format!("{shown}: cannot read it: {e}\n"))?;
     let back = layout.back(vue);
     let entry = layout.entry_dir(vue);
-    let mut compiled = crate::compile_to(&source, shown, components, back.as_deref(), entry.as_deref())
-        .map_err(|errors| crate::render(&source, shown, &errors))?;
+    let mut compiled = crate::compile_to(
+        &source,
+        shown,
+        components,
+        back.as_deref(),
+        entry.as_deref(),
+    )
+    .map_err(|errors| crate::render(&source, shown, &errors))?;
     compiled.code.push_str(layout.tail(vue));
     let out = layout.output_of(vue);
     if let Some(dir) = out.parent() {
@@ -152,7 +158,8 @@ pub fn write_index(layout: &Layout, vue: &[PathBuf]) -> Result<Vec<String>, Stri
             continue;
         }
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         }
         std::fs::write(&path, content).map_err(|e| format!("cannot write {name}: {e}"))?;
         written.push(name.to_owned());
@@ -183,7 +190,10 @@ mod tests {
             Ok(Outcome::Written(d.join("Row.tsx")))
         );
         assert!(is_generated(&d.join("Row.tsx")));
-        assert_eq!(compile_file(&Layout::beside(&d), &vue, "Row.vue", None), Ok(Outcome::Unchanged));
+        assert_eq!(
+            compile_file(&Layout::beside(&d), &vue, "Row.vue", None),
+            Ok(Outcome::Unchanged)
+        );
 
         let other = d.join("Card.vue");
         std::fs::write(&other, ROW).unwrap();
@@ -232,7 +242,10 @@ mod tests {
         let code = std::fs::read_to_string(d.join("gen/screens/Home.tsx")).unwrap();
         // `.vue` imports reach the mirrored file; others go back to the app's.
         assert!(code.contains("import Row from \"../Row\";"), "{code}");
-        assert!(code.contains("import { store } from \"../../screens/store\";"), "{code}");
+        assert!(
+            code.contains("import { store } from \"../../screens/store\";"),
+            "{code}"
+        );
         // `gen/` is not searched for `.vue` files; a file nsh-vue wrote beside
         // a `.vue` file, and one in `gen/` whose `.vue` file is gone, go.
         std::fs::write(d.join("gen/Gone.tsx"), format!("{}\n", crate::HEADER)).unwrap();
@@ -241,16 +254,29 @@ mod tests {
         let (vue, orphans) = scan(&layout);
         let vue: Vec<_> = vue.into_iter().map(|(p, _)| p).collect();
         assert_eq!(vue, std::slice::from_ref(&home));
-        assert_eq!(orphans, [d.join("gen/Gone.tsx"), d.join("screens/Home.tsx")]);
+        assert_eq!(
+            orphans,
+            [d.join("gen/Gone.tsx"), d.join("screens/Home.tsx")]
+        );
         // The index of the components.
         assert_eq!(
             write_index(&layout, &vue),
-            Ok(vec![layout::MOUNT.to_owned(), layout::INDEX.to_owned(), layout::INDEX_TYPES.to_owned()])
+            Ok(vec![
+                layout::MOUNT.to_owned(),
+                layout::INDEX.to_owned(),
+                layout::INDEX_TYPES.to_owned()
+            ])
         );
         let index = std::fs::read_to_string(d.join(layout::INDEX)).unwrap();
-        assert!(index.contains("export { default as Home } from \"../gen/screens/Home\";"), "{index}");
+        assert!(
+            index.contains("export { default as Home } from \"../gen/screens/Home\";"),
+            "{index}"
+        );
         let mount = std::fs::read_to_string(d.join(layout::MOUNT)).unwrap();
-        assert!(mount.contains("import Home from \"../gen/screens/Home\";\n\n__mountOne({ Home });"), "{mount}");
+        assert!(
+            mount.contains("import Home from \"../gen/screens/Home\";\n\n__mountOne({ Home });"),
+            "{mount}"
+        );
         assert_eq!(write_index(&layout, &vue), Ok(Vec::new()));
         std::fs::remove_dir_all(&d).unwrap();
     }

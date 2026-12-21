@@ -529,8 +529,12 @@ fn compile(file: &str) -> ExitCode {
         Some((Layout::of_app(&root).ok()?, path))
     });
     let back = place.as_ref().and_then(|(layout, path)| layout.back(path));
-    let entry = place.as_ref().and_then(|(layout, path)| layout.entry_dir(path));
-    let tail = place.as_ref().map_or("", |(layout, path)| layout.tail(path));
+    let entry = place
+        .as_ref()
+        .and_then(|(layout, path)| layout.entry_dir(path));
+    let tail = place
+        .as_ref()
+        .map_or("", |(layout, path)| layout.tail(path));
     match nsh_vue::compile_to(&source, file, None, back.as_deref(), entry.as_deref()) {
         Ok(compiled) => {
             print!("{}{tail}", compiled.code);

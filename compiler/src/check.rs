@@ -72,7 +72,12 @@ impl Errors {
 /// The `.vue` file `vue` of the generated `tsx` and its compiled code, when
 /// that code is still what `tsx` holds (nsh-vue wrote it from this `.vue`
 /// file, `back` the way from `tsx` to it).
-fn compile(tsx: &Path, vue: &Path, back: Option<&str>, layout: &Layout) -> Option<(String, crate::Compiled)> {
+fn compile(
+    tsx: &Path,
+    vue: &Path,
+    back: Option<&str>,
+    layout: &Layout,
+) -> Option<(String, crate::Compiled)> {
     let written = std::fs::read_to_string(tsx).ok()?;
     if !written.starts_with(crate::HEADER) {
         return None;

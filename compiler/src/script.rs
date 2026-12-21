@@ -347,8 +347,13 @@ fn missing_hint(name: &str) -> &'static str {
         "onRenderTracked" | "onRenderTriggered" => {
             ": NSH does not render a component as a whole; follow the values with `watch` or `watchEffect`"
         }
-        "onServerPrefetch" | "createSSRApp" | "useSSRContext" | "hydrateOnIdle" | "hydrateOnVisible"
-        | "hydrateOnMediaQuery" | "hydrateOnInteraction" => {
+        "onServerPrefetch"
+        | "createSSRApp"
+        | "useSSRContext"
+        | "hydrateOnIdle"
+        | "hydrateOnVisible"
+        | "hydrateOnMediaQuery"
+        | "hydrateOnInteraction" => {
             ": an NSH app renders on the device, with no server render to hydrate"
         }
         "useCssModule" | "useCssVars" => ": there is no <style>; use classes and `:style`",
@@ -440,10 +445,18 @@ pub(crate) fn read(
             reader.error(span, "`for await` at the top of <script setup> is not supported: await each value in a `for` loop, or move the loop into an async function");
         }
         for (span, argument) in &top.awaits {
-            reader.edits.push((Span::new(span.start, span.start), Some("__resume(".to_owned())));
-            reader.edits.push((Span::new(argument.start, argument.start), Some("__settle(".to_owned())));
+            reader.edits.push((
+                Span::new(span.start, span.start),
+                Some("__resume(".to_owned()),
+            ));
+            reader.edits.push((
+                Span::new(argument.start, argument.start),
+                Some("__settle(".to_owned()),
+            ));
             // The argument ends where the `await` does.
-            reader.edits.push((Span::new(span.end, span.end), Some("), __f)".to_owned())));
+            reader
+                .edits
+                .push((Span::new(span.end, span.end), Some("), __f)".to_owned())));
         }
         if !top.awaits.is_empty() {
             reader.script.is_async = true;
@@ -485,7 +498,8 @@ struct TopAwaits {
 
 impl<'a> oxc::ast_visit::Visit<'a> for TopAwaits {
     fn visit_await_expression(&mut self, it: &oxc::ast::ast::AwaitExpression<'a>) {
-        self.awaits.push((it.span, oxc::span::GetSpan::span(&it.argument)));
+        self.awaits
+            .push((it.span, oxc::span::GetSpan::span(&it.argument)));
         oxc::ast_visit::walk::walk_await_expression(self, it);
     }
 
@@ -598,7 +612,8 @@ impl Reader<'_> {
                     && source.starts_with('.')
                 {
                     let path = self.vue_path(stem);
-                    self.edits.push((import.source.span, Some(format!("{path:?}"))));
+                    self.edits
+                        .push((import.source.span, Some(format!("{path:?}"))));
                 } else {
                     self.relocate(&import.source);
                 }
@@ -619,12 +634,21 @@ impl Reader<'_> {
                         } else if source == VUE_ROUTER && !ROUTER_EXPORTS.contains(&name) {
                             self.error(
                                 s.span,
-                                format!("`{name}` is vue-router's, and nsh-vue does not have it{}", router_hint(name)),
+                                format!(
+                                    "`{name}` is vue-router's, and nsh-vue does not have it{}",
+                                    router_hint(name)
+                                ),
                             );
                         } else if source == VUE && PINIA_EXPORTS.contains(&name) {
-                            self.error(s.span, format!("`{name}` is Pinia's: import it from \"pinia\""));
+                            self.error(
+                                s.span,
+                                format!("`{name}` is Pinia's: import it from \"pinia\""),
+                            );
                         } else if source == VUE && ROUTER_EXPORTS.contains(&name) {
-                            self.error(s.span, format!("`{name}` is vue-router's: import it from \"vue-router\""));
+                            self.error(
+                                s.span,
+                                format!("`{name}` is vue-router's: import it from \"vue-router\""),
+                            );
                         } else if !RUNTIME_EXPORTS.contains(&name) {
                             self.error(
                                 s.span,
@@ -787,7 +811,9 @@ impl Reader<'_> {
                     continue;
                 }
                 let BindingPattern::BindingIdentifier(id) = &declarator.id else {
-                    if let ("defineProps", BindingPattern::ObjectPattern(pattern)) = (name, &declarator.id) {
+                    if let ("defineProps", BindingPattern::ObjectPattern(pattern)) =
+                        (name, &declarator.id)
+                    {
                         self.destructure_props(v, call, pattern);
                         continue;
                     }
@@ -896,20 +922,30 @@ impl Reader<'_> {
         let mut defaults = Vec::new();
         for property in &pattern.properties {
             let Some(key) = property.key.static_name().filter(|_| !property.computed) else {
-                self.error(property.key.span(), "name the prop: a computed key is not supported");
+                self.error(
+                    property.key.span(),
+                    "name the prop: a computed key is not supported",
+                );
                 continue;
             };
             let (id, default) = match &property.value {
                 BindingPattern::BindingIdentifier(id) => (id, None),
-                BindingPattern::AssignmentPattern(a) => match &a.left {
-                    BindingPattern::BindingIdentifier(id) => (id, Some(self.text(a.right.span()).to_owned())),
-                    other => {
-                        self.error(other.span(), "take a prop apart one level only: `const { title } = defineProps()`");
-                        continue;
+                BindingPattern::AssignmentPattern(a) => {
+                    match &a.left {
+                        BindingPattern::BindingIdentifier(id) => {
+                            (id, Some(self.text(a.right.span()).to_owned()))
+                        }
+                        other => {
+                            self.error(other.span(), "take a prop apart one level only: `const { title } = defineProps()`");
+                            continue;
+                        }
                     }
-                },
+                }
                 other => {
-                    self.error(other.span(), "take a prop apart one level only: `const { title } = defineProps()`");
+                    self.error(
+                        other.span(),
+                        "take a prop apart one level only: `const { title } = defineProps()`",
+                    );
                     continue;
                 }
             };
@@ -918,7 +954,9 @@ impl Reader<'_> {
                 defaults.push(format!("{}: {default}", json_key(&key)));
             }
             if id.name.as_str() != key {
-                self.script.prop_aliases.insert(id.name.to_string(), key.clone());
+                self.script
+                    .prop_aliases
+                    .insert(id.name.to_string(), key.clone());
             }
             self.destructured.push((id.span, key));
         }
@@ -944,7 +982,11 @@ impl Reader<'_> {
                 continue;
             };
             let name = scoping.symbol_name(symbol).to_owned();
-            let read = if is_identifier(&key) { format!("__props.{key}") } else { format!("__props[{}]", json_key(&key)) };
+            let read = if is_identifier(&key) {
+                format!("__props.{key}")
+            } else {
+                format!("__props[{}]", json_key(&key))
+            };
             for &id in scoping.get_resolved_reference_ids(symbol) {
                 let reference = scoping.get_reference(id);
                 if !reference.is_value() {
@@ -953,12 +995,21 @@ impl Reader<'_> {
                 let node = reference.node_id();
                 let span = nodes.get_node(node).span();
                 if reference.is_write() {
-                    self.error(span, format!("`{name}` is a prop: props are the parent's, emit a change instead"));
+                    self.error(
+                        span,
+                        format!(
+                            "`{name}` is a prop: props are the parent's, emit a change instead"
+                        ),
+                    );
                     continue;
                 }
                 // Code the compiler moves as text (a macro's arguments, the
                 // props' defaults) is past reading the props by name.
-                if self.edits.iter().any(|(s, r)| r.is_some() && s.start <= span.start && span.end <= s.end) {
+                if self
+                    .edits
+                    .iter()
+                    .any(|(s, r)| r.is_some() && s.start <= span.start && span.end <= s.end)
+                {
                     self.error(span, format!("`{name}` cannot be read here: a macro's arguments and the props' defaults run before the props are taken apart; write the value"));
                     continue;
                 }
@@ -1308,7 +1359,13 @@ mod tests {
     fn read_setup(code: &str) -> Result<Script, Vec<Diagnostic>> {
         let source = format!("<script setup lang=\"ts\">{code}</script>");
         let sfc = crate::sfc::parse(&source).unwrap();
-        read(&source, sfc.script_setup.as_ref().unwrap(), true, None, None)
+        read(
+            &source,
+            sfc.script_setup.as_ref().unwrap(),
+            true,
+            None,
+            None,
+        )
     }
 
     fn body(script: &Script) -> String {
@@ -1330,10 +1387,22 @@ mod tests {
                 };
                 // `export type { Component };`: the names it re-exports.
                 let names: Vec<&str> = match rest.strip_prefix('{') {
-                    Some(list) => list.split('}').next().unwrap_or("").split(',').map(str::trim).collect(),
-                    None => rest.split(|c: char| !(c.is_alphanumeric() || c == '_')).take(1).collect(),
+                    Some(list) => list
+                        .split('}')
+                        .next()
+                        .unwrap_or("")
+                        .split(',')
+                        .map(str::trim)
+                        .collect(),
+                    None => rest
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .take(1)
+                        .collect(),
                 };
-                names.into_iter().filter(|n| !n.is_empty() && !n.starts_with("__")).collect()
+                names
+                    .into_iter()
+                    .filter(|n| !n.is_empty() && !n.starts_with("__"))
+                    .collect()
             })
             .collect();
         exported.sort_unstable();
@@ -1429,24 +1498,52 @@ mod tests {
         .unwrap();
         let body: String = s.body.iter().map(|(_, t)| t.as_str()).collect();
         assert!(!body.contains("defineProps"), "{body}");
-        assert!(body.contains("computed(() => __props.title.toUpperCase() + __props.size)"), "{body}");
-        assert!(body.contains("{ title: __props.title, label: __props[\"aria-label\"] }"), "{body}");
+        assert!(
+            body.contains("computed(() => __props.title.toUpperCase() + __props.size)"),
+            "{body}"
+        );
+        assert!(
+            body.contains("{ title: __props.title, label: __props[\"aria-label\"] }"),
+            "{body}"
+        );
         // A name of its own, in a function, is that name.
-        assert!(body.contains("function f(title: string) { return title }"), "{body}");
+        assert!(
+            body.contains("function f(title: string) { return title }"),
+            "{body}"
+        );
         assert_eq!(s.defaults.as_deref(), Some("{ size: 2 }"));
         assert_eq!(s.prop_aliases["label"], "aria-label");
         assert!(!s.bindings.contains_key("title"));
 
         for (code, message) in [
-            ("const { title } = defineProps()\ntitle = 'x'", "`title` is a prop"),
-            ("const { title } = defineProps()\nwatch(title, () => {})", "watch a getter"),
-            ("const { a, ...rest } = defineProps()", "a rest of the props"),
+            (
+                "const { title } = defineProps()\ntitle = 'x'",
+                "`title` is a prop",
+            ),
+            (
+                "const { title } = defineProps()\nwatch(title, () => {})",
+                "watch a getter",
+            ),
+            (
+                "const { a, ...rest } = defineProps()",
+                "a rest of the props",
+            ),
             ("const { a: { b } } = defineProps()", "one level only"),
-            ("const { size } = defineProps()\nconst open = defineModel(\"open\", { default: size })", "`size` cannot be read here"),
-            ("const { a, b = a } = defineProps()", "`a` cannot be read here"),
+            (
+                "const { size } = defineProps()\nconst open = defineModel(\"open\", { default: size })",
+                "`size` cannot be read here",
+            ),
+            (
+                "const { a, b = a } = defineProps()",
+                "`a` cannot be read here",
+            ),
         ] {
             let errors = read_setup(code).unwrap_err();
-            assert!(errors[0].message.contains(message), "{code}: {}", errors[0].message);
+            assert!(
+                errors[0].message.contains(message),
+                "{code}: {}",
+                errors[0].message
+            );
         }
     }
 }

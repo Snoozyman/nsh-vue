@@ -351,7 +351,11 @@ pub(crate) fn generate(
     // Setup runs untracked, as Vue's does: what it reads is read once, so a
     // parent that calls the component inside a binding (`{Counter}`) does not
     // make it again when that changes.
-    g.helpers.insert(if setup.is_async { "__asyncComponent" } else { "__component" });
+    g.helpers.insert(if setup.is_async {
+        "__asyncComponent"
+    } else {
+        "__component"
+    });
     if g.updated {
         g.helpers.insert("__updates");
     }
@@ -370,7 +374,13 @@ pub(crate) fn generate(
     out.push(&format!("\n{name}.__name = {name:?};"));
     out.push(&format!(
         "\nexport default function {name}(__props: {}) {{\n",
-        props_signature(setup.props_type.as_deref(), &setup.models, &g.slots, &emits, root_tag.as_deref())
+        props_signature(
+            setup.props_type.as_deref(),
+            &setup.models,
+            &g.slots,
+            &emits,
+            root_tag.as_deref()
+        )
     ));
     // The setup returns its template as a function, which `__component`
     // calls under what the setup provided (`provide`). (`__setup`, the
@@ -421,17 +431,24 @@ pub(crate) fn generate(
                 format!("[{}]", names.join(", "))
             }
             _ if g.reads_attrs || setup.uses_attrs => {
-                let what = setup.props_type.as_deref().unwrap_or("defineProps()'s argument");
+                let what = setup
+                    .props_type
+                    .as_deref()
+                    .unwrap_or("defineProps()'s argument");
                 let block = sfc.script_setup.as_ref().map_or(0, |b| b.start);
                 return Err(vec![Diagnostic::new(
                     block,
-                    format!("$attrs needs the props this component declares, and nsh-vue cannot name the keys of `{what}`: declare its type in this file (an interface or an object type), or list the props"),
+                    format!(
+                        "$attrs needs the props this component declares, and nsh-vue cannot name the keys of `{what}`: declare its type in this file (an interface or an object type), or list the props"
+                    ),
                 )]);
             }
             // Keys it cannot name: only `class` and `style` fall through.
             _ => "null".to_owned(),
         };
-        out.push(&format!("const __attrs = __attrsOf(__props, {declared});\n"));
+        out.push(&format!(
+            "const __attrs = __attrsOf(__props, {declared});\n"
+        ));
     }
     for (at, text) in &setup.body {
         out.piece(*at, text);
@@ -845,7 +862,11 @@ impl Gen {
         }
         self.in_rows -= 1;
         self.locals.truncate(before);
-        self.out.push(if group.is_some() { ")}</__TransitionGroup>" } else { ")}</Each>" });
+        self.out.push(if group.is_some() {
+            ")}</__TransitionGroup>"
+        } else {
+            ")}</Each>"
+        });
     }
 
     /// The names a `v-for` pattern binds, each read from `item` (`__item1()`,
@@ -929,7 +950,10 @@ impl Gen {
         if let Some(parts) = default_parts(&e.tag)
             && self.imports.get(&e.tag).is_some_and(|m| m == "nsh/base")
         {
-            let missing: Vec<&(&str, &str)> = parts.iter().filter(|(part, _)| !gives_prop(e, part)).collect();
+            let missing: Vec<&(&str, &str)> = parts
+                .iter()
+                .filter(|(part, _)| !gives_prop(e, part))
+                .collect();
             if !missing.is_empty() {
                 let mut element = e.clone();
                 let defaults = missing.into_iter().map(|(part, class)| template::Attr {
@@ -944,7 +968,12 @@ impl Gen {
         }
         let nsh_view = matches!(e.tag.as_str(), "View" | "ScrollView")
             && self.imports.get(&e.tag).is_some_and(|m| m == "nsh");
-        if nsh_view && let Some(bound) = e.attrs.iter().find(|a| matches!(a.split(), Some(("bind", Some("id"), _)))) {
+        if nsh_view
+            && let Some(bound) = e
+                .attrs
+                .iter()
+                .find(|a| matches!(a.split(), Some(("bind", Some("id"), _))))
+        {
             return self.error(
                 bound.name_offset,
                 format!("<{}> has no id: `id=\"notes\"`, written as it is, names a target for `<Teleport to=\"#notes\">`", e.tag),
@@ -985,7 +1014,9 @@ impl Gen {
             "transition" if !self.bindings.contains_key("Transition") => {
                 return self.transition(e, indent);
             }
-            "transition-group" | "transitiongroup" if !self.bindings.contains_key("TransitionGroup") => {
+            "transition-group" | "transitiongroup"
+                if !self.bindings.contains_key("TransitionGroup") =>
+            {
                 return self.transition_group(e, indent);
             }
             "router-view" | "routerview" if !self.bindings.contains_key("RouterView") => {
@@ -1002,7 +1033,12 @@ impl Gen {
                 // `#fallback` a prop, and its events (`@resolve`) props too.
                 let mut element = e.clone();
                 element.tag = "__Suspense".to_owned();
-                if let Some(attr) = e.attrs.iter().find(|a| matches!(a.name.as_str(), "timeout" | ":timeout" | "suspensible" | ":suspensible")) {
+                if let Some(attr) = e.attrs.iter().find(|a| {
+                    matches!(
+                        a.name.as_str(),
+                        "timeout" | ":timeout" | "suspensible" | ":suspensible"
+                    )
+                }) {
                     return self.error(attr.name_offset, "<Suspense> shows its fallback at once and takes no `timeout` or `suspensible`");
                 }
                 self.helpers.insert("__Suspense");
@@ -1011,9 +1047,27 @@ impl Gen {
             _ => {}
         }
         // The runtime's own tags (`__Dynamic`) keep their name.
-        let tag = if e.tag.starts_with("__") { e.tag.clone() } else { pascal(&e.tag) };
+        let tag = if e.tag.starts_with("__") {
+            e.tag.clone()
+        } else {
+            pascal(&e.tag)
+        };
         let root = tag.split('.').next().unwrap_or_default();
-        if !self.bindings.contains_key(root) && !matches!(root, "If" | "Each" | "__Dynamic" | "__KeepAlive" | "__Suspense" | "__Teleport" | "__TeleportTarget" | "__Transition" | "__TransitionGroup" | "__RouterView" | "__RouterLink") {
+        if !self.bindings.contains_key(root)
+            && !matches!(
+                root,
+                "If" | "Each"
+                    | "__Dynamic"
+                    | "__KeepAlive"
+                    | "__Suspense"
+                    | "__Teleport"
+                    | "__TeleportTarget"
+                    | "__Transition"
+                    | "__TransitionGroup"
+                    | "__RouterView"
+                    | "__RouterLink"
+            )
+        {
             let message =
                 match html_element(&e.tag, e.attr("type").and_then(|a| a.value.as_deref())) {
                     Some(instead) => format!(
@@ -1067,13 +1121,16 @@ impl Gen {
         let mut listeners: HashMap<String, usize> = HashMap::new();
         for attr in &e.attrs {
             if let Some(("on", Some(event), modifiers)) = attr.split() {
-                *listeners.entry(handler_name(dom_event(event, nsh_control, &modifiers))).or_default() += 1;
+                *listeners
+                    .entry(handler_name(dom_event(event, nsh_control, &modifiers)))
+                    .or_default() += 1;
             }
         }
         let mut merged: Vec<(String, Vec<Out>)> = Vec::new();
         for attr in &e.attrs {
             match attr.split() {
-                _ if choice.is_some() && matches!(attr.name.as_str(), "value" | ":value" | "v-bind:value") => {}
+                _ if choice.is_some()
+                    && matches!(attr.name.as_str(), "value" | ":value" | "v-bind:value") => {}
                 None => match attr.name.as_str() {
                     "class" => static_class = attr.value.clone(),
                     "style" => match style_object(attr.value.as_deref().unwrap_or("")) {
@@ -1107,7 +1164,10 @@ impl Gen {
                 }
                 Some(("bind", Some(arg), modifiers)) => {
                     if let Some(m) = modifiers.first() {
-                        self.error(attr.name_offset, format!("the modifier `.{m}` is not supported"));
+                        self.error(
+                            attr.name_offset,
+                            format!("the modifier `.{m}` is not supported"),
+                        );
                         continue;
                     }
                     if arg.starts_with('[') {
@@ -1206,7 +1266,8 @@ impl Gen {
                             .map_or(0, |(_, pieces)| pieces.len());
                         self.out.push(&format!("__fire(__l, {index}, "));
                         self.out.expression(&handler);
-                        self.out.push(&format!(", {}, __args); ", spec.as_deref().unwrap_or("{}")));
+                        self.out
+                            .push(&format!(", {}, __args); ", spec.as_deref().unwrap_or("{}")));
                         let piece = std::mem::replace(&mut self.out, outer);
                         match merged.iter_mut().find(|(p, _)| *p == prop) {
                             Some((_, pieces)) => pieces.push(piece),
@@ -1214,9 +1275,10 @@ impl Gen {
                         }
                     }
                 }
-                Some(("on", None, _)) => {
-                    self.error(attr.name_offset, "`v-on` with an object is not supported: name each event")
-                }
+                Some(("on", None, _)) => self.error(
+                    attr.name_offset,
+                    "`v-on` with an object is not supported: name each event",
+                ),
                 Some(("model", arg, modifiers)) => {
                     self.out.mark(attr.name_offset);
                     self.model(attr, arg, &modifiers, &tag, nsh_control, choice.as_deref());
@@ -1259,9 +1321,8 @@ impl Gen {
         // a getter, made again at each read), so `.once` keeps its state on it.
         for (prop, pieces) in merged {
             self.helpers.insert("__fire");
-            self.out.push(&format!(
-                " {prop}={{function __l(...__args: any[]) {{ "
-            ));
+            self.out
+                .push(&format!(" {prop}={{function __l(...__args: any[]) {{ "));
             for piece in pieces {
                 self.out.append(piece);
             }
@@ -1283,7 +1344,10 @@ impl Gen {
         let motion_style = moving.as_ref().map(|(_, row, _)| format!("{row}.style"));
         styles.extend(motion_style.as_deref());
         if static_style.is_some() && root_style.is_none() && styles.is_empty() {
-            self.out.push(&format!(" style={{{}}}", static_style.as_deref().unwrap_or_default()));
+            self.out.push(&format!(
+                " style={{{}}}",
+                static_style.as_deref().unwrap_or_default()
+            ));
         } else if static_style.is_some() || root_style.is_some() || moving.is_some() {
             self.out.push(" style={[");
             if let Some(style) = &static_style {
@@ -1297,7 +1361,10 @@ impl Gen {
             self.out.push(&styles.join(", "));
             self.out.push("]}");
         }
-        let hide = moving.as_ref().filter(|(_, _, show)| *show).map(|(_, row, _)| row.clone());
+        let hide = moving
+            .as_ref()
+            .filter(|(_, _, show)| *show)
+            .map(|(_, row, _)| row.clone());
         // `v-show` under a `<Transition>` hides it once it has left.
         let show = if hide.is_some() { None } else { show };
         match (static_class, dynamic_class, show) {
@@ -1342,8 +1409,14 @@ impl Gen {
         }
         if let Some((value, at)) = html {
             // As in Vue, the HTML replaces what the element holds.
-            if e.children.iter().any(|n| !matches!(n, Node::Text { text, .. } if text.trim().is_empty())) {
-                return self.error(at, "v-html replaces the element's content: give the element none");
+            if e.children
+                .iter()
+                .any(|n| !matches!(n, Node::Text { text, .. } if text.trim().is_empty()))
+            {
+                return self.error(
+                    at,
+                    "v-html replaces the element's content: give the element none",
+                );
             }
             self.helpers.insert("__Html");
             self.out.push("><__Html html={");
@@ -1412,14 +1485,39 @@ impl Gen {
     /// content, not a scoped slot (`custom`).
     fn router_tag(&mut self, e: &Element, helper: &'static str, in_for: bool, indent: &str) {
         let name = &helper[2..];
-        if let Some(attr) = e.attrs.iter().find(|a| a.name.starts_with("v-slot") || a.name.starts_with('#')) {
-            return self.error(attr.name_offset, format!("<{name}> takes no scoped slot: {}", if helper == "__RouterView" { "it shows the route's page, a `<NavPage>` for its header" } else { "its content is the link's" }));
+        if let Some(attr) = e
+            .attrs
+            .iter()
+            .find(|a| a.name.starts_with("v-slot") || a.name.starts_with('#'))
+        {
+            return self.error(
+                attr.name_offset,
+                format!(
+                    "<{name}> takes no scoped slot: {}",
+                    if helper == "__RouterView" {
+                        "it shows the route's page, a `<NavPage>` for its header"
+                    } else {
+                        "its content is the link's"
+                    }
+                ),
+            );
         }
-        if let Some(attr) = e.attrs.iter().find(|a| a.name == "custom" || a.name == "name") {
+        if let Some(attr) = e
+            .attrs
+            .iter()
+            .find(|a| a.name == "custom" || a.name == "name")
+        {
             return self.error(attr.name_offset, format!("<{name}> has no `{}`", attr.name));
         }
-        if helper == "__RouterView" && e.children.iter().any(|c| !matches!(c, Node::Text { text, .. } if text.trim().is_empty())) {
-            return self.error(e.offset, "<RouterView> shows the route's page: it takes no content");
+        if helper == "__RouterView"
+            && e.children
+                .iter()
+                .any(|c| !matches!(c, Node::Text { text, .. } if text.trim().is_empty()))
+        {
+            return self.error(
+                e.offset,
+                "<RouterView> shows the route's page: it takes no content",
+            );
         }
         let mut element = e.clone();
         element.tag = helper.to_owned();
@@ -1458,7 +1556,10 @@ impl Gen {
             }
         }
         if !to {
-            return self.error(e.offset, "<Teleport> needs `to`: `to=\"body\"` or `to=\"#id\"`");
+            return self.error(
+                e.offset,
+                "<Teleport> needs `to`: `to=\"body\"` or `to=\"#id\"`",
+            );
         }
         self.helpers.insert("__Teleport");
         self.element_body(&element, in_for, indent);
@@ -1468,7 +1569,11 @@ impl Gen {
     /// that play what the CSS of Vue's guide does for that name, as `enter`
     /// and `leave`. An `enter` or `leave` of its own wins.
     fn transition_name(&mut self, e: &Element, attr: &template::Attr) {
-        let tag = if e.tag.to_ascii_lowercase().contains("group") { "TransitionGroup" } else { "Transition" };
+        let tag = if e.tag.to_ascii_lowercase().contains("group") {
+            "TransitionGroup"
+        } else {
+            "Transition"
+        };
         let Some((enter, leave)) = attr.value.as_deref().and_then(named_motions) else {
             let names: Vec<&str> = NAMED_MOTIONS.iter().map(|(name, ..)| *name).collect();
             return self.error(
@@ -1480,7 +1585,9 @@ impl Gen {
             );
         };
         let given = |prop: &str| {
-            e.attrs.iter().any(|a| a.name == prop || matches!(a.split(), Some(("bind", Some(p), _)) if p == prop))
+            e.attrs.iter().any(|a| {
+                a.name == prop || matches!(a.split(), Some(("bind", Some(p), _)) if p == prop)
+            })
         };
         if !given("enter") {
             self.out.push(&format!(" enter={}", json(enter)));
@@ -1560,14 +1667,20 @@ impl Gen {
         for child in &branches {
             let lower = child.tag.to_ascii_lowercase();
             let why = if matches!(lower.as_str(), "template" | "slot") {
-                Some(format!("a <{}> makes no element to move: put one element in it", child.tag))
+                Some(format!(
+                    "a <{}> makes no element to move: put one element in it",
+                    child.tag
+                ))
             } else if lower == "component" {
                 Some("<component :is> under <Transition> is not supported: put the <Transition> in the components it shows".to_owned())
             } else if child.directive("for").is_some() {
                 Some("v-for under <Transition> moves each row: use <TransitionGroup>".to_owned())
             } else if branches.len() == 1
                 && child.directive("if").is_none()
-                && child.attrs.iter().any(|a| matches!(a.split(), Some(("bind", Some("key"), _))))
+                && child
+                    .attrs
+                    .iter()
+                    .any(|a| matches!(a.split(), Some(("bind", Some("key"), _))))
             {
                 Some("a `:key` change under <Transition> is not supported: show the element with `v-if`".to_owned())
             } else {
@@ -1585,20 +1698,28 @@ impl Gen {
         }
         // `when`: which branch shows.
         let first = branches[0];
-        let show = first.directive("show").filter(|_| first.directive("if").is_none());
+        let show = first
+            .directive("show")
+            .filter(|_| first.directive("if").is_none());
         self.out.push(" when={() => ");
         if let Some(attr) = show {
-            let Some(cond) = self.attr_expr_at(attr, Mode::Value) else { return };
+            let Some(cond) = self.attr_expr_at(attr, Mode::Value) else {
+                return;
+            };
             self.out.push("(");
             self.out.expression(&cond);
             self.out.push(") ? 0 : null");
             self.out.push("} keep");
         } else if first.directive("if").is_some() {
             for (i, branch) in branches.iter().enumerate() {
-                let cond = branch.directive("if").or_else(|| branch.directive("else-if"));
+                let cond = branch
+                    .directive("if")
+                    .or_else(|| branch.directive("else-if"));
                 match cond {
                     Some(attr) => {
-                        let Some(cond) = self.attr_expr_at(attr, Mode::Value) else { return };
+                        let Some(cond) = self.attr_expr_at(attr, Mode::Value) else {
+                            return;
+                        };
                         self.out.push("(");
                         self.out.expression(&cond);
                         self.out.push(&format!(") ? {i} : "));
@@ -1606,7 +1727,10 @@ impl Gen {
                     None => self.out.push(&format!("{i}")),
                 }
             }
-            if branches.last().is_some_and(|b| b.directive("else").is_none()) {
+            if branches
+                .last()
+                .is_some_and(|b| b.directive("else").is_none())
+            {
                 self.out.push("null");
             }
             self.out.push("}");
@@ -1625,7 +1749,8 @@ impl Gen {
             } else if last > 0 {
                 self.out.push("(");
             }
-            self.moving.push((branch.offset, row.clone(), show.is_some()));
+            self.moving
+                .push((branch.offset, row.clone(), show.is_some()));
             self.element_inner(branch, false, &inner);
             self.moving.pop();
             if i < last {
@@ -1645,14 +1770,36 @@ impl Gen {
         // other attributes (`class`, `:style`), as Vue's element does.
         if let Some(tag) = e.attr("tag").and_then(|a| a.value.clone()) {
             let own = |a: &&template::Attr| {
-                matches!(a.name.as_str(), "tag" | "enter" | "leave" | "move" | "appear" | "name" | "move-class")
-                    || matches!(a.split(), Some(("on", _, _)))
-                    || matches!(a.split(), Some(("bind", Some("tag" | "enter" | "leave" | "appear" | "move" | "name" | "move-class"), _)))
+                matches!(
+                    a.name.as_str(),
+                    "tag" | "enter" | "leave" | "move" | "appear" | "name" | "move-class"
+                ) || matches!(a.split(), Some(("on", _, _)))
+                    || matches!(
+                        a.split(),
+                        Some((
+                            "bind",
+                            Some(
+                                "tag"
+                                    | "enter"
+                                    | "leave"
+                                    | "appear"
+                                    | "move"
+                                    | "name"
+                                    | "move-class"
+                            ),
+                            _
+                        ))
+                    )
             };
             let group = Element {
                 tag: e.tag.clone(),
                 offset: e.offset,
-                attrs: e.attrs.iter().filter(|a| own(a) && a.name != "tag").cloned().collect(),
+                attrs: e
+                    .attrs
+                    .iter()
+                    .filter(|a| own(a) && a.name != "tag")
+                    .cloned()
+                    .collect(),
                 children: e.children.clone(),
             };
             let wrapper = Element {
@@ -1687,7 +1834,11 @@ impl Gen {
                 format!("a `v-for` <{}> under <TransitionGroup> makes no one element to move per row: put the `v-for` on one element", child.tag),
             );
         }
-        if !child.attrs.iter().any(|a| matches!(a.split(), Some(("bind", Some("key"), _)))) {
+        if !child
+            .attrs
+            .iter()
+            .any(|a| matches!(a.split(), Some(("bind", Some("key"), _))))
+        {
             return self.error(
                 attr.name_offset,
                 "the `v-for` of a <TransitionGroup> needs a `:key`: it tells which row came, went or moved",
@@ -1752,9 +1903,10 @@ impl Gen {
     /// component `current` names, again when it changes. `is="Row"` names a
     /// component in scope, and is that component's tag.
     fn dynamic(&mut self, e: &Element, in_for: bool, indent: &str) {
-        let is = e.attrs.iter().find(|a| {
-            a.name == "is" || matches!(a.split(), Some(("bind", Some("is"), _)))
-        });
+        let is = e
+            .attrs
+            .iter()
+            .find(|a| a.name == "is" || matches!(a.split(), Some(("bind", Some("is"), _))));
         let Some(is) = is else {
             return self.error(
                 e.offset,
@@ -1783,7 +1935,9 @@ impl Gen {
         let mut names: Vec<&str> = self
             .bindings
             .iter()
-            .filter(|(n, kind)| n.starts_with(|c: char| c.is_ascii_uppercase()) && !matches!(kind, Kind::Ref))
+            .filter(|(n, kind)| {
+                n.starts_with(|c: char| c.is_ascii_uppercase()) && !matches!(kind, Kind::Ref)
+            })
             .map(|(n, _)| n.as_str())
             .collect();
         if names.is_empty() {
@@ -1809,7 +1963,10 @@ impl Gen {
                 Some(("bind", Some(arg), _)) => arg,
                 None => attr.name.as_str(),
                 Some(_) => {
-                    return self.error(attr.name_offset, "<KeepAlive> takes `include`, `exclude` and `max`");
+                    return self.error(
+                        attr.name_offset,
+                        "<KeepAlive> takes `include`, `exclude` and `max`",
+                    );
                 }
             };
             if !matches!(name, "include" | "exclude" | "max") {
@@ -1841,7 +1998,11 @@ impl Gen {
             return self.error(child.offset, ONE);
         }
         let mut element = child.clone();
-        if let Some(is) = child.attrs.iter().find(|a| matches!(a.split(), Some(("bind", Some("is"), _)))) {
+        if let Some(is) = child
+            .attrs
+            .iter()
+            .find(|a| matches!(a.split(), Some(("bind", Some("is"), _))))
+        {
             self.name_components(&mut element, is.name_offset);
         }
         element.tag = "__KeepAlive".to_owned();
@@ -1956,7 +2117,11 @@ impl Gen {
             return self.error(attr.name_offset, "`ref` names a ref of the script");
         };
         // `useTemplateRef("key")` first, as in Vue, then a ref of that name.
-        let name = self.template_refs.get(key).cloned().unwrap_or_else(|| key.to_owned());
+        let name = self
+            .template_refs
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| key.to_owned());
         match self.bindings.get(&name) {
             // In a `v-for` row, the rows' elements, in an array.
             Some(Kind::Ref) if self.in_rows > 0 => {
@@ -2178,12 +2343,19 @@ fn key_names(modifier: &str) -> Vec<String> {
 /// fragment (several roots, a `v-for`, a `<template>`, a `<slot>`) takes none.
 fn root_elements<'n>(units: &[Unit<'n>]) -> Vec<&'n Element> {
     let element = |e: &'n Element| {
-        let fragment = matches!(e.tag.to_ascii_lowercase().as_str(), "template" | "slot" | "teleport" | "transition");
+        let fragment = matches!(
+            e.tag.to_ascii_lowercase().as_str(),
+            "template" | "slot" | "teleport" | "transition"
+        );
         (!fragment && e.directive("for").is_none()).then_some(e)
     };
     match units {
         [Unit::Node(Node::Element(e))] => element(e).into_iter().collect(),
-        [Unit::Chain(chain)] => chain.iter().map(|e| element(e)).collect::<Option<Vec<_>>>().unwrap_or_default(),
+        [Unit::Chain(chain)] => chain
+            .iter()
+            .map(|e| element(e))
+            .collect::<Option<Vec<_>>>()
+            .unwrap_or_default(),
         _ => Vec::new(),
     }
 }
@@ -2335,7 +2507,9 @@ fn pattern_names(pattern: &str) -> Result<Vec<Bound>, String> {
                 for prop in &o.properties {
                     let key = match prop.key.static_name() {
                         Some(key) if !prop.computed => key.to_string(),
-                        _ => return Err("a computed key in a v-for pattern is not supported".into()),
+                        _ => {
+                            return Err("a computed key in a v-for pattern is not supported".into());
+                        }
                     };
                     let step = if is_identifier(&key) {
                         format!("{path}.{key}")
@@ -2446,17 +2620,23 @@ fn style_object(css: &str) -> Result<String, String> {
     let mut entries = Vec::new();
     for declaration in css.split(';').map(str::trim).filter(|d| !d.is_empty()) {
         let Some((name, value)) = declaration.split_once(':') else {
-            return Err(format!("`{declaration}` in the style string is not a `name: value` declaration"));
+            return Err(format!(
+                "`{declaration}` in the style string is not a `name: value` declaration"
+            ));
         };
         let (name, value) = (name.trim(), value.trim());
         if name.starts_with("--") {
-            return Err(format!("the CSS variable `{name}` is not supported: NSH styles have no variables; bind a value with `:style`"));
+            return Err(format!(
+                "the CSS variable `{name}` is not supported: NSH styles have no variables; bind a value with `:style`"
+            ));
         }
         if value.ends_with("!important") {
             return Err("`!important` is not supported: NSH has no cascade for it to win".into());
         }
         if name.is_empty() || value.is_empty() {
-            return Err(format!("`{declaration}` in the style string is not a `name: value` declaration"));
+            return Err(format!(
+                "`{declaration}` in the style string is not a `name: value` declaration"
+            ));
         }
         let number = value.strip_suffix("px").unwrap_or(value);
         let value = match number.parse::<f64>() {
@@ -2586,7 +2766,10 @@ fn default_parts(tag: &str) -> Option<&'static [(&'static str, &'static str)]> {
             ("trackClass", "h-6 justify-center"),
             ("indicatorClass", "h-1.5 rounded-full bg-muted"),
             ("rangeClass", "rounded-full bg-primary"),
-            ("thumbClass", "size-4 rounded-full border border-primary bg-background"),
+            (
+                "thumbClass",
+                "size-4 rounded-full border border-primary bg-background",
+            ),
         ],
         "Progress" => &[
             ("trackClass", "h-2 overflow-hidden rounded-full bg-muted"),
@@ -2595,12 +2778,21 @@ fn default_parts(tag: &str) -> Option<&'static [(&'static str, &'static str)]> {
         // `class` only when the element has none: the label beside the box.
         "Checkbox" => &[
             ("class", "flex-row items-center gap-2"),
-            ("indicatorClass", "size-4 rounded-sm border border-primary checked:bg-primary"),
+            (
+                "indicatorClass",
+                "size-4 rounded-sm border border-primary checked:bg-primary",
+            ),
         ],
         "Switch" => &[
             ("class", "flex-row items-center gap-2"),
-            ("trackClass", "h-5 w-9 justify-center rounded-full bg-muted px-0.5 checked:bg-primary"),
-            ("thumbClass", "size-4 rounded-full bg-background transition-transform checked:translate-x-4"),
+            (
+                "trackClass",
+                "h-5 w-9 justify-center rounded-full bg-muted px-0.5 checked:bg-primary",
+            ),
+            (
+                "thumbClass",
+                "size-4 rounded-full bg-background transition-transform checked:translate-x-4",
+            ),
         ],
         _ => return None,
     })
@@ -2610,7 +2802,11 @@ fn default_parts(tag: &str) -> Option<&'static [(&'static str, &'static str)]> {
 /// bound (`:name`, `v-bind:name`) or in kebab-case.
 fn gives_prop(e: &Element, name: &str) -> bool {
     e.attrs.iter().any(|a| {
-        let written = a.name.strip_prefix("v-bind:").or_else(|| a.name.strip_prefix(':')).unwrap_or(&a.name);
+        let written = a
+            .name
+            .strip_prefix("v-bind:")
+            .or_else(|| a.name.strip_prefix(':'))
+            .unwrap_or(&a.name);
         written == name || camel(written) == name
     })
 }
@@ -2618,9 +2814,12 @@ fn gives_prop(e: &Element, name: &str) -> bool {
 /// What `<Teleport to>` can name: `body`, or `#id`, a `<View id>`.
 fn teleport_target(to: &str) -> bool {
     to == "body"
-        || to
-            .strip_prefix('#')
-            .is_some_and(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        || to.strip_prefix('#').is_some_and(|id| {
+            !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
 }
 
 /// The names Vue's guide gives its transitions, with the NSH motions that
@@ -2640,7 +2839,10 @@ const NAMED_MOTIONS: &[(&str, &str, &str)] = &[
 ];
 
 fn named_motions(name: &str) -> Option<(&'static str, &'static str)> {
-    NAMED_MOTIONS.iter().find(|(n, ..)| *n == name.trim()).map(|(_, enter, leave)| (*enter, *leave))
+    NAMED_MOTIONS
+        .iter()
+        .find(|(n, ..)| *n == name.trim())
+        .map(|(_, enter, leave)| (*enter, *leave))
 }
 
 #[cfg(test)]
