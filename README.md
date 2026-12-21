@@ -5,7 +5,7 @@ Write [Native Shell (NSH)](https://nsh.dev) apps as Vue single-file components. 
 ## Install
 
 ```sh
-nsh add github:Snoozyman/nsh-vue@^0.4.0                            # the runtime
+nsh add github:Snoozyman/nsh-vue@^0.4.1                            # the runtime
 cargo install --git https://github.com/Snoozyman/nsh-vue nsh-vue   # the compiler
 ```
 
