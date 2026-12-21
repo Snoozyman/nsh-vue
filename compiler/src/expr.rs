@@ -30,6 +30,10 @@ pub(crate) enum Local {
     /// (`({ id }) in users`), read where it is used, so the row follows the
     /// item: `__item0().id`.
     Path(String),
+    /// A name a `v-if` tests, in its branch: read through `<If>`'s accessor
+    /// of its value (`__v1()`), so its type has no null or undefined. An
+    /// assignment still goes to the name itself.
+    Narrowed(String),
 }
 
 /// What the names of an expression can be.
@@ -43,11 +47,11 @@ pub(crate) struct Scope<'a> {
 }
 
 impl Scope<'_> {
-    fn local(&self, name: &str) -> Option<Local> {
+    fn local(&self, name: &str, write: bool) -> Option<Local> {
         self.locals
             .iter()
             .rev()
-            .find(|(n, _)| n == name)
+            .find(|(n, l)| n == name && !(write && matches!(l, Local::Narrowed(_))))
             .map(|(_, l)| l.clone())
     }
 }
@@ -190,7 +194,7 @@ pub(crate) fn rewrite(
             let (start, end) = (span.start as usize, span.end as usize);
             let at = offset + start.saturating_sub(prefix.len());
             let write = reference.is_write();
-            let replacement = match (scope.local(name), scope.bindings.get(name)) {
+            let replacement = match (scope.local(name, write), scope.bindings.get(name)) {
                 (Some(Local::Accessor), _) => {
                     if write {
                         return Err(Diagnostic::new(
@@ -201,6 +205,7 @@ pub(crate) fn rewrite(
                     Some(format!("{name}()"))
                 }
                 (Some(Local::Plain), _) => None,
+                (Some(Local::Narrowed(read)), _) => Some(read),
                 (Some(Local::Path(path)), _) => {
                     if write {
                         return Err(Diagnostic::new(

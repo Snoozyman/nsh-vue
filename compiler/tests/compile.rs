@@ -458,7 +458,7 @@ fn a_slot_takes_v_if_and_v_for() {
     );
     assert!(
         code.contains(
-            "<If when={__props.open} else={<>{__props.empty ?? (<>fallback</>)}</>}><>{__props.header}</></If>"
+            "<If when={__props.open} else={<>{__props.empty ?? (<>fallback</>)}</>}>{(__v1) => (<>{__props.header}</>)}</If>"
         ),
         "{code}"
     );
@@ -1282,7 +1282,34 @@ fn a_key_outside_v_for_makes_the_element_again() {
         "{code}"
     );
     assert!(
-        code.contains("<If when={open.value}><Each of={[`r${n.value}`]} key={(__k2) => __k2}>{() => (<Text>B</Text>)}</Each></If>"),
+        code.contains("<If when={open.value}>{(__v2) => (<Each of={[`r${n.value}`]} key={(__k3) => __k3}>{() => (<Text>B</Text>)}</Each>)}</If>"),
+        "{code}"
+    );
+}
+
+#[test]
+fn a_v_if_on_a_name_narrows_it_in_its_branch() {
+    let code = compile(
+        "Narrow.vue",
+        "<script setup lang=\"ts\">\nimport { Text, View } from 'nsh'\nimport { ref } from 'vue'\nconst user = ref<{ name: string } | null>(null)\nconst { item } = defineProps<{ item?: { title: string } }>()\n</script>\n<template>\n  <View>\n    <Text v-if=\"user\" @press=\"user = null\">{{ user.name }}</Text>\n    <Text v-else-if=\"item\">{{ item.title }}</Text>\n    <Text v-if=\"user && item\">{{ item.title }}</Text>\n  </View>\n</template>",
+    );
+    // The branch reads the name through `<If>`'s accessor; an assignment
+    // still goes to the ref.
+    assert!(
+        code.contains("{(__v2) => (<Text onPress={() => { user.value = null\n}}>{__str(__v2().name)}</Text>)}</If>"),
+        "{code}"
+    );
+    assert!(
+        code.contains(
+            "<If when={__props.item}>{(__v1) => (<Text>{__str(__v1().title)}</Text>)}</If>"
+        ),
+        "{code}"
+    );
+    // Only a bare name is narrowed.
+    assert!(
+        code.contains(
+            "<If when={user.value && __props.item}><Text>{__str(__props.item.title)}</Text></If>"
+        ),
         "{code}"
     );
 }

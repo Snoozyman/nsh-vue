@@ -8,6 +8,7 @@ import Patterns from "./Patterns.vue";
 import Modifiers from "./Modifiers.vue";
 import Frozen from "./Frozen.vue";
 import Keyed from "./Keyed.vue";
+import SignIn from "./SignIn.vue";
 import Dynamic from "./Dynamic.vue";
 import Attrs from "./Attrs.vue";
 import Teleported from "./Teleported.vue";
@@ -91,6 +92,10 @@ async function reveal() {
 
     <Section title=":key outside v-for" caption="A new key makes the element again, with fresh state: Restart sets the ticker's taps back to 0; Change label changes only the text.">
       <Keyed />
+    </Section>
+
+    <Section title="v-if narrows its name" caption="In a v-if=&quot;user&quot; branch, user is typed without null, so user.name checks.">
+      <SignIn />
     </Section>
 
     <Section title="Dynamic components" caption="<component :is> is made again when `is` changes, not when a prop does.">

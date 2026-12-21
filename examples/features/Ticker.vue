@@ -3,7 +3,7 @@ import { Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { onMounted, ref } from "vue";
 
-const { run } = defineProps<{ run: number }>();
+const { run, tap = "Tap ticker" } = defineProps<{ run: number; tap?: string }>();
 const taps = ref(0);
 const made = ref(false);
 onMounted(() => (made.value = true));
@@ -13,6 +13,6 @@ onMounted(() => (made.value = true));
 <template>
   <View class="gap-1">
     <Text>Run {{ run }}: {{ taps }} taps{{ made ? "" : " (making)" }}</Text>
-    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="taps++"><Text>Tap ticker</Text></Button>
+    <Button class="self-start rounded-md bg-secondary px-3 py-1.5 text-secondary-foreground active:opacity-70" @press="taps++"><Text>{{ tap }}</Text></Button>
   </View>
 </template>

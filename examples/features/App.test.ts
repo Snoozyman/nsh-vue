@@ -493,3 +493,18 @@ test(":key outside v-for makes the element again when it changes", async () => {
   await app.waitFor("Run 1: 0 taps");
   await app.waitFor("Restarts: 1, label 1");
 });
+
+test("a v-if branch reads the value it tests", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.press("Sign in");
+  await app.waitFor("Signed in as Ada");
+  // A new user while one is signed in: the text follows, and the branch
+  // is kept, with its state.
+  await app.press("Tap signed-in ticker");
+  await app.waitFor("Run 9: 1 taps");
+  await app.press("Switch user");
+  await app.waitFor("Signed in as Grace");
+  await app.waitFor("Run 9: 1 taps");
+  await app.press("Sign out");
+  await app.waitUntil(() => !app.shows("Signed in as Grace") && app.shows("Sign in"));
+});

@@ -716,9 +716,27 @@ impl Gen {
             }
             self.out.push("}");
         }
-        self.out.push(">");
-        self.branch(first, indent);
-        self.out.push("</If>");
+        // `v-if="user"`: the branch reads `user` through `<If>`'s accessor of
+        // its value, typed without null, so `user.name` checks as in Vue.
+        let tested = condition
+            .value
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| is_identifier(name) && !name.starts_with('$'));
+        if let Some(name) = tested {
+            self.rows += 1;
+            let value = format!("__v{}", self.rows);
+            self.out.push(&format!(">{{({value}) => ("));
+            self.locals
+                .push((name.to_owned(), Local::Narrowed(format!("{value}()"))));
+            self.branch(first, indent);
+            self.locals.pop();
+            self.out.push(")}</If>");
+        } else {
+            self.out.push(">");
+            self.branch(first, indent);
+            self.out.push("</If>");
+        }
     }
 
     /// The element of a branch, as a JSX expression (a `<template>`'s
