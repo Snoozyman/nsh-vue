@@ -1,4 +1,4 @@
-import { open, type OpenOptions, test } from "nsh/test";
+import { expect, open, type OpenOptions, test } from "nsh/test";
 
 /** One example alone: its `App.vue`, named after its folder (`counter/App.vue` is `CounterApp`), with `options` (its `network`, say) for `open`. */
 function example(folder: string, options: Omit<OpenOptions, "host"> = {}) {
@@ -207,4 +207,43 @@ test("modal", async () => {
   await app.waitUntil(() => !app.shows("Custom Header"));
   await app.press("Show Modal");
   await app.waitFor("Custom Header");
+});
+
+test("svg", async () => {
+  const app = await example("svg");
+  await app.waitFor("F");
+  await app.type("text:New stat", "G");
+  await app.press("Add a Stat");
+  await app.waitFor("G");
+  await app.waitUntil(() => app.texts().some((t) => t.includes('"label": "G"')));
+  // Dragging B's thumb halfway back sets it about halfway, and the graph's points follow.
+  await app.drag("label:B", { x: -80 });
+  await app.waitUntil(() => app.texts().some((t) => /^\d\d$/.test(t)));
+  await app.press("Remove A");
+  await app.waitUntil(() => !app.texts().some((t) => t.includes('"label": "A"')));
+});
+
+test("circle-drawer", async () => {
+  const app = await example("circle-drawer", { platform: "linux" });
+  // A press on the canvas draws a circle there; a right click on it adjusts it.
+  await app.press("canvas", { position: { x: 100, y: 120 } });
+  await app.press("Undo");
+  await app.press("Redo");
+  await app.rightClick("canvas");
+  await app.press("canvas");
+  await app.rightClick("canvas");
+  await app.waitUntil(() => app.texts().some((t) => /^Adjust radius of circle at \(\d+(\.\d+)?, 250\)$/.test(t)));
+  // The dialog takes its own presses (`@press.stop`); the canvas's closes it.
+  const dialog = app.texts().find((t) => t.startsWith("Adjust radius"))!;
+  await app.press(dialog);
+  await app.waitFor(dialog);
+  // Dragging the slider to its far end makes the radius about 300: a press 170 points left of
+  // the circle's middle then selects it instead of drawing a circle.
+  await app.drag("label:Radius", { x: 200 });
+  await app.press("canvas", { position: { x: 10, y: 10 } });
+  await app.press("canvas", { position: { x: 10, y: 250 } });
+  // Three steps back: the first circle, the second, the new radius; no fourth circle.
+  for (let i = 0; i < 3; i++) await app.press("Undo");
+  await expect(app.press("Undo")).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  await app.waitUntil(() => !app.texts().some((t) => t.startsWith("Adjust radius")));
 });

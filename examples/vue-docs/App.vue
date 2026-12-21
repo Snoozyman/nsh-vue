@@ -4,6 +4,7 @@ import { Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import { ref } from "vue";
 import AttributeBindings from "./attribute-bindings/App.vue";
+import CircleDrawer from "./circle-drawer/App.vue";
 import Cells from "./cells/App.vue";
 import ConditionalsAndLoops from "./conditionals-and-loops/App.vue";
 import Counter from "./counter/App.vue";
@@ -18,6 +19,7 @@ import ListTransition from "./list-transition/App.vue";
 import Markdown from "./markdown/App.vue";
 import Modal from "./modal/App.vue";
 import SimpleComponent from "./simple-component/App.vue";
+import Svg from "./svg/App.vue";
 import TemperatureConverter from "./temperature-converter/App.vue";
 import Timer from "./timer/App.vue";
 import Tree from "./tree/App.vue";
@@ -32,8 +34,9 @@ const examples = [
   { name: "Simple Component", App: SimpleComponent },
   { name: "Markdown Editor", App: Markdown },
   { name: "Fetching Data", App: FetchingData },
-  { name: "Tree View", App: Tree },
   { name: "Grid", App: Grid },
+  { name: "Tree View", App: Tree },
+  { name: "SVG Graph", App: Svg },
   { name: "Modal with Transitions", App: Modal },
   { name: "List with Transitions", App: ListTransition },
   { name: "Counter", App: Counter },
@@ -41,6 +44,7 @@ const examples = [
   { name: "Flight Booker", App: FlightBooker },
   { name: "Timer", App: Timer },
   { name: "CRUD", App: Crud },
+  { name: "Circle Drawer", App: CircleDrawer },
   { name: "Cells", App: Cells },
 ];
 const current = ref(0);
