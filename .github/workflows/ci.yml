@@ -1,6 +1,6 @@
 name: CI
 
-# The compiler's clippy and tests, then the three examples checked and
+# The compiler's formatting, clippy and tests, then the three examples checked and
 # tested with the compiler just built and the runtime of this checkout (each
 # example depends on it by path). The examples run headless, so the runner
 # needs no GTK.
@@ -30,7 +30,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -46,6 +46,10 @@ jobs:
           tar -xzf nsh.tar.gz -C "$HOME/.nsh" --strip-components=1
           rm nsh.tar.gz
           echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Format
+        working-directory: compiler
+        run: cargo fmt --check
 
       - name: Clippy
         working-directory: compiler
