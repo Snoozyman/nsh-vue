@@ -459,13 +459,24 @@ test("a press with the right or middle button runs that listener", async () => {
   await app.waitFor("Clicks: RML");
 });
 
-test("Suspense shows its fallback until every async setup below it resolves", async () => {
+test("Suspense shows its fallback until every async setup below it resolves, nested ones too", async () => {
   const app = await open("./App.tsx", tall);
   await app.press("Load the greetings");
   await app.waitFor("Loading greetings…");
   if (app.shows("Hello, Ada from the suspense demo, mounted")) throw new Error("the content shows before Grace is ready");
-  await app.waitFor("Hello, Grace from the suspense demo, mounted");
-  await app.waitFor("Hello, Ada from the suspense demo, mounted");
+  // The content shows all at once: Linus, in an async component of an async one, last.
   await app.waitUntil(() => !app.shows("Loading greetings…"));
+  for (const name of ["Ada", "Grace", "Linus"]) {
+    if (!app.texts().some((t) => t.startsWith(`Hello, ${name} from the suspense demo`))) throw new Error(`the fallback went before ${name} was ready`);
+  }
+  await app.waitFor("Hello, Linus from the suspense demo, mounted");
+  await app.waitFor("Caught: offline in the suspense demo");
   await app.waitFor("Suspense events: pending, fallback, resolve");
+});
+
+test("Suspense around content with no async setup resolves at once, without pending or fallback", async () => {
+  const app = await open("./App.tsx", tall);
+  await app.waitFor("Ready at once");
+  await app.waitFor("Sync suspense: resolve");
+  if (app.shows("Never shown")) throw new Error("the fallback showed");
 });

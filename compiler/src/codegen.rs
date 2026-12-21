@@ -922,10 +922,15 @@ impl Gen {
     fn element_body(&mut self, e: &Element, in_for: bool, indent: &str) {
         // `<View id="modals">`: NSH's views have no id, so it names a target
         // for `<Teleport to="#modals">`, whose children show at its end.
-        if matches!(e.tag.as_str(), "View" | "ScrollView")
-            && self.imports.get(&e.tag).is_some_and(|m| m == "nsh")
-            && let Some(id) = e.attr("id").filter(|a| a.value.is_some())
-        {
+        let nsh_view = matches!(e.tag.as_str(), "View" | "ScrollView")
+            && self.imports.get(&e.tag).is_some_and(|m| m == "nsh");
+        if nsh_view && let Some(bound) = e.attrs.iter().find(|a| matches!(a.split(), Some(("bind", Some("id"), _)))) {
+            return self.error(
+                bound.name_offset,
+                format!("<{}> has no id: `id=\"notes\"`, written as it is, names a target for `<Teleport to=\"#notes\">`", e.tag),
+            );
+        }
+        if nsh_view && let Some(id) = e.attr("id").filter(|a| a.value.is_some()) {
             let mut element = e.clone();
             element.attrs.retain(|a| a.name != "id");
             element.children.push(Node::Element(Element {
@@ -1754,11 +1759,12 @@ impl Gen {
     /// What a string in `:is` names: the components of the setup (imported or
     /// made there), by name, as `__named`; `:is="'Row'"` and `:is="'my-row'"` find `Row`.
     fn name_components(&self, element: &mut Element, offset: usize) {
+        // Not a ref: a component it holds is bound as itself, `:is="current"`.
         let mut names: Vec<&str> = self
             .bindings
-            .keys()
-            .map(String::as_str)
-            .filter(|n| n.starts_with(|c: char| c.is_ascii_uppercase()))
+            .iter()
+            .filter(|(n, kind)| n.starts_with(|c: char| c.is_ascii_uppercase()) && !matches!(kind, Kind::Ref))
+            .map(|(n, _)| n.as_str())
             .collect();
         if names.is_empty() {
             return;

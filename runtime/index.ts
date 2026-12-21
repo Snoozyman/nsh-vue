@@ -1469,7 +1469,7 @@ export function __Teleport(props: { to: string; disabled?: boolean; children?: R
       throw new Error(`<Teleport to=${JSON.stringify(to)}>: NSH has \`body\` and \`#id\`, the <View id="id"> with that id`);
     }
     const goes: Teleported = { children: untracked(() => props.children) };
-    const target = teleportTarget(to.slice(1));
+    const target = teleportTarget(to.slice(1)).goes;
     untracked(() => target.update((list) => [...list, goes]));
     cleanup(() => target.update((list) => list.filter((g) => g !== goes)));
     return null;
@@ -1481,18 +1481,31 @@ interface Teleported {
   children: unknown;
 }
 
-const teleportTargets = new Map<string, Signal<Teleported[]>>();
+/** An id's teleport target: what goes there, and the `<View id>`s made with it. */
+interface TeleportTarget {
+  goes: Signal<Teleported[]>;
+  views: Signal<object[]>;
+}
 
-function teleportTarget(id: string) {
+const teleportTargets = new Map<string, TeleportTarget>();
+
+function teleportTarget(id: string): TeleportTarget {
   let target = teleportTargets.get(id);
-  if (!target) teleportTargets.set(id, (target = signal<Teleported[]>([])));
+  if (!target) teleportTargets.set(id, (target = { goes: signal<Teleported[]>([]), views: signal<object[]>([]) }));
   return target;
 }
 
-/** The end of a `<View id="id">`: what each `<Teleport to="#id">` shows there, in the order they came. */
+/**
+ * The end of a `<View id="id">`: what each `<Teleport to="#id">` shows
+ * there, in the order they came. With two such views at once, the first
+ * made shows it, as `querySelector` finds the first; then the next.
+ */
 export function __TeleportTarget(props: { id: string }): ReturnType<Component> {
-  const target = teleportTarget(props.id);
-  return (() => target().map((g) => g.children)) as ReturnType<Component>;
+  const target = teleportTarget(untracked(() => props.id));
+  const view = {};
+  untracked(() => target.views.update((views) => [...views, view]));
+  cleanup(() => target.views.update((views) => views.filter((v) => v !== view)));
+  return (() => (target.views()[0] === view ? target.goes().map((g) => g.children) : null)) as ReturnType<Component>;
 }
 
 /**
@@ -2020,24 +2033,38 @@ function owned(fn: () => void): void {
   else fn();
 }
 
+/** What an `await` of an async setup gave: its value, or what it threw. */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** `await x` at the top of an async `<script setup>` awaits `__settle(x)`, which never throws, so `__resume` runs either way. */
+export function __settle<T>(value: T | PromiseLike<T>): Promise<Settled<T>> {
+  return Promise.resolve(value).then(
+    (value) => ({ ok: true, value }),
+    (error: unknown) => ({ ok: false, error }),
+  );
+}
+
 /**
  * `await x` at the top of an async `<script setup>`, as the compiler writes
- * it (`__resume(await x, __f)`): the setup's frame again for the code after
- * it, as Vue's `withAsyncContext` restores the instance, until that code
- * waits again or ends.
+ * it (`__resume(await __settle(x), __f)`): the setup's frame again for the
+ * code after it (a `catch` too, when `x` rejects), as Vue's
+ * `withAsyncContext` restores the instance, until that code waits again or
+ * ends. Then the value, or the error thrown again.
  */
-export function __resume<T>(value: T, setupFrame: Frame): T {
+export function __resume<T>(settled: Settled<T>, setupFrame: Frame): T {
   setupFrame.later ??= [];
   frame = setupFrame;
   queueMicrotask(() => {
     if (frame === setupFrame) frame = null;
   });
-  return value;
+  if (!settled.ok) throw settled.error;
+  return settled.value;
 }
 
 /** What a `<Suspense>` gives the components below it: each async setup tells it of its promise. */
 interface SuspenseRegistry {
-  add(promise: Promise<unknown>): void;
+  /** Holds the `<Suspense>` until the returned function is called (once is enough). */
+  hold(): () => void;
 }
 
 const SUSPENSE = Symbol("nsh-vue.suspense");
@@ -2074,16 +2101,21 @@ function madeAsync<T>(props: Record<string, any>, setup: (setupFrame: Frame) => 
       frame = outer;
     }
     const done = signal<{ render: () => T } | { error: unknown } | null>(null);
-    (parent?.[SUSPENSE] as SuspenseRegistry | undefined)?.add(promise);
+    // Held until the template is made: an async component in it holds the
+    // `<Suspense>` itself before this one lets go, however the promises run.
+    const release = (parent?.[SUSPENSE] as SuspenseRegistry | undefined)?.hold();
     promise.then(
       (render) => done.set({ render }),
-      (error) => done.set({ error }),
+      (error) => {
+        done.set({ error });
+        release?.();
+      },
     );
     return () => {
       const result = done();
       if (!result) return null;
       if ("error" in result) throw result.error;
-      return untracked(() => {
+      const made = untracked(() => {
         // The hooks and watchers made after an `await`, owned here.
         const later = current.later ?? [];
         current.later = undefined;
@@ -2098,6 +2130,8 @@ function madeAsync<T>(props: Record<string, any>, setup: (setupFrame: Frame) => 
           },
         });
       });
+      if (release) untracked(release);
+      return made;
     };
   }) as ReturnType<Component>;
 }
@@ -2120,34 +2154,39 @@ export function __Suspense(props: {
   const parent = untracked(() => Provided());
   const value = Object.create(parent) as Provides;
   value[SUSPENSE] = {
-    add(promise) {
-      if (untracked(resolved)) return;
+    hold() {
+      if (untracked(resolved)) return () => {};
       pending.update((n) => n + 1);
-      const settle = () => pending.update((n) => n - 1);
-      promise.then(settle, settle);
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        pending.update((n) => n - 1);
+      };
     },
   } satisfies SuspenseRegistry;
-  untracked(() => props.onPending?.());
-  let fellBack = false;
-  // Once the content is made, its async setups have told of themselves.
-  effect(() => {
-    if (pending() > 0) {
-      if (!fellBack) {
-        fellBack = true;
-        untracked(() => props.onFallback?.());
-      }
-      return;
-    }
+  const finish = () => {
     if (untracked(resolved)) return;
     resolved.set(true);
     untracked(() => props.onResolve?.());
-  });
+  };
   // Made once, here: a getter of View's children may be read again.
   const content = Provided.Provider({
     value,
     get children() {
       return props.children as never;
     },
+  });
+  // The content is made, and its async setups hold the Suspense: as in Vue,
+  // it falls back if one does, else it is resolved at once.
+  if (untracked(pending) > 0) {
+    untracked(() => {
+      props.onPending?.();
+      props.onFallback?.();
+    });
+  } else finish();
+  effect(() => {
+    if (pending() === 0) finish();
   });
   return View({
     get style() {

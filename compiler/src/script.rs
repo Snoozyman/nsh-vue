@@ -430,7 +430,8 @@ pub(crate) fn read(
     if setup {
         // An `await` of the setup itself: the component is async, and the
         // code after each `await` gets the setup's frame back
-        // (`__resume(await x, __f)`), as Vue's `withAsyncContext` does.
+        // (`__resume(await __settle(x), __f)`), as Vue's `withAsyncContext`
+        // does: a rejection too, for the `catch` around it.
         let mut top = TopAwaits::default();
         for statement in &parsed.program.body {
             oxc::ast_visit::Visit::visit_statement(&mut top, statement);
@@ -438,13 +439,16 @@ pub(crate) fn read(
         for span in top.for_awaits {
             reader.error(span, "`for await` at the top of <script setup> is not supported: await each value in a `for` loop, or move the loop into an async function");
         }
-        for span in &top.awaits {
+        for (span, argument) in &top.awaits {
             reader.edits.push((Span::new(span.start, span.start), Some("__resume(".to_owned())));
-            reader.edits.push((Span::new(span.end, span.end), Some(", __f)".to_owned())));
+            reader.edits.push((Span::new(argument.start, argument.start), Some("__settle(".to_owned())));
+            // The argument ends where the `await` does.
+            reader.edits.push((Span::new(span.end, span.end), Some("), __f)".to_owned())));
         }
         if !top.awaits.is_empty() {
             reader.script.is_async = true;
             reader.script.helpers.insert("__resume");
+            reader.script.helpers.insert("__settle");
         }
     }
     if !reader.errors.is_empty() {
@@ -474,13 +478,14 @@ impl<'a> oxc::ast_visit::Visit<'a> for DynamicImports {
 /// the setup is async. `for await` there is listed apart.
 #[derive(Default)]
 struct TopAwaits {
-    awaits: Vec<Span>,
+    /// Each `await` and its argument.
+    awaits: Vec<(Span, Span)>,
     for_awaits: Vec<Span>,
 }
 
 impl<'a> oxc::ast_visit::Visit<'a> for TopAwaits {
     fn visit_await_expression(&mut self, it: &oxc::ast::ast::AwaitExpression<'a>) {
-        self.awaits.push(it.span);
+        self.awaits.push((it.span, oxc::span::GetSpan::span(&it.argument)));
         oxc::ast_visit::walk::walk_await_expression(self, it);
     }
 
@@ -644,8 +649,14 @@ impl Reader<'_> {
                             self.reactive_functions.insert(local.clone());
                         }
                     }
-                    self.script.imports.insert(local.clone(), from.to_owned());
-                    self.script.bindings.insert(local, Kind::Plain);
+                    // A type (`import type { X }`, `import { type X }`) names no
+                    // value: no tag, no `<component :is>` name.
+                    let type_only = import.import_kind.is_type()
+                        || matches!(specifier, ImportDeclarationSpecifier::ImportSpecifier(s) if s.import_kind.is_type());
+                    if !type_only {
+                        self.script.imports.insert(local.clone(), from.to_owned());
+                        self.script.bindings.insert(local, Kind::Plain);
+                    }
                 }
                 self.hoist(import.span);
             }

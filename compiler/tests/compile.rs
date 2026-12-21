@@ -906,8 +906,8 @@ fn a_setup_that_awaits_is_async_and_gets_its_frame_back_after_each_await() {
         "<script setup>\nimport { Text } from \"nsh\"\nconst a = await load()\nasync function load() { return await fetch(\"x\") }\nconst f = async () => await a\nfor (const x of [1]) await x\n</script>\n<template><Text>{{ a }}</Text></template>\n",
     );
     assert!(code.contains("return __asyncComponent(__props, async (__f) => {"), "{code}");
-    assert!(code.contains("const a = __resume(await load(), __f)"), "{code}");
-    assert!(code.contains("for (const x of [1]) __resume(await x, __f)"), "{code}");
+    assert!(code.contains("const a = __resume(await __settle(load()), __f)"), "{code}");
+    assert!(code.contains("for (const x of [1]) __resume(await __settle(x), __f)"), "{code}");
     // An await in a function of the setup waits in that function only.
     assert!(code.contains("return await fetch(\"x\")"), "{code}");
     assert!(code.contains("async () => await a"), "{code}");
@@ -967,4 +967,19 @@ fn a_transition_s_name_plays_the_motions_vue_s_guide_gives_it() {
     assert!(code.contains("leave=\"zoomOut\"") && !code.contains("fadeOutRight"), "{code}");
     let code = compile("List.vue", &format!("{script}<template><TransitionGroup name=\"list\"><Text v-for=\"i in 3\" :key=\"i\">A</Text></TransitionGroup></template>"));
     assert!(code.contains("<__TransitionGroup enter=\"fadeInRight\" leave=\"fadeOutRight\""), "{code}");
+}
+
+#[test]
+fn a_view_s_id_is_written_as_it_is() {
+    let shown = refuse("<script setup>\nimport { View } from \"nsh\"\nconst x = \"a\"\n</script>\n<template><View :id=\"x\" /></template>\n");
+    assert!(shown.contains("`id=\"notes\"`, written as it is"), "{shown}");
+}
+
+#[test]
+fn a_type_import_names_no_tag() {
+    let code = compile(
+        "Typed.vue",
+        "<script setup lang=\"ts\">\nimport { shallowRef } from \"vue\"\nimport type { Component } from \"nsh\"\nimport { type Ref } from \"vue\"\nimport Row from \"./Row.vue\"\nconst current = shallowRef<Component>(Row)\nconst r: Ref<number> | null = null\n</script>\n<template><component :is=\"current\" /></template>\n",
+    );
+    assert!(code.contains("<__Dynamic is={current.value} __named={{ Row, Typed }} {...__attrs}"), "{code}");
 }
