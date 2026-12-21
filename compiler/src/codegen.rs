@@ -1902,7 +1902,7 @@ fn root_elements<'n>(units: &[Unit<'n>]) -> Vec<&'n Element> {
     };
     match units {
         [Unit::Node(Node::Element(e))] => element(e).into_iter().collect(),
-        [Unit::Chain(chain)] => chain.iter().map(|e| element(*e)).collect::<Option<Vec<_>>>().unwrap_or_default(),
+        [Unit::Chain(chain)] => chain.iter().map(|e| element(e)).collect::<Option<Vec<_>>>().unwrap_or_default(),
         _ => Vec::new(),
     }
 }

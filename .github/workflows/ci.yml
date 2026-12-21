@@ -1,0 +1,87 @@
+name: CI
+
+# The compiler's clippy and tests, then the three examples checked and
+# tested with the compiler just built and the runtime of this checkout (each
+# example depends on it by path). The examples run headless, so the runner
+# needs no GTK.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Compiler and examples
+    runs-on: ubuntu-24.04
+    env:
+      NSH_VERSION: v0.10.1
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+
+      # The release archive, checked against its published SHA-256 (no install script).
+      - name: Install nsh
+        run: |
+          base="https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}"
+          curl -fsSL -o nsh.tar.gz "$base/nsh-linux-x86_64.tar.gz"
+          curl -fsSL "$base/nsh-linux-x86_64.tar.gz.sha256" | sed 's#nsh-linux-x86_64.tar.gz#nsh.tar.gz#' | sha256sum -c -
+          mkdir -p "$HOME/.nsh"
+          tar -xzf nsh.tar.gz -C "$HOME/.nsh" --strip-components=1
+          rm nsh.tar.gz
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+
+      - name: Clippy
+        working-directory: compiler
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      # With nsh on the path, the `nsh-vue init` tests run too.
+      - name: Compiler tests
+        working-directory: compiler
+        run: cargo test --locked
+
+      - name: Build nsh-vue
+        working-directory: compiler
+        run: |
+          cargo build --locked
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+
+      - name: Versions
+        run: |
+          nsh --version
+          nsh-vue --version
+
+      - name: todos
+        working-directory: examples/todos
+        run: nsh-vue check && nsh-vue test
+
+      - name: features
+        working-directory: examples/features
+        run: nsh-vue check && nsh-vue test
+
+      - name: vue-docs
+        working-directory: examples/vue-docs
+        run: nsh-vue check && nsh-vue test
+
+      # A stale nsh.lock (after a version bump) or a compiled file that should
+      # be ignored shows up here.
+      - name: Nothing left uncommitted
+        run: |
+          git status --short
+          test -z "$(git status --porcelain)"

@@ -497,7 +497,7 @@ impl Reader<'_> {
                 self.declare_type(d.id.name.as_str(), Shape::of_type(&d.type_annotation))
             }
             Some(Declaration::TSInterfaceDeclaration(d)) => {
-                self.declare_type(d.id.name.as_str(), Shape::of_interface(&**d))
+                self.declare_type(d.id.name.as_str(), Shape::of_interface(d))
             }
             _ => {}
         }
