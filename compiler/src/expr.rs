@@ -180,6 +180,11 @@ pub(crate) fn rewrite(
         let name: &str = name;
         for &reference in references {
             let reference = scoping.get_reference(reference);
+            // A type (`id as CommandId`, `ref<Item>()`) names no value: it
+            // stays as written, for the script's imports and types to resolve.
+            if !reference.is_value() {
+                continue;
+            }
             let node = reference.node_id();
             let span = nodes.get_node(node).span();
             let (start, end) = (span.start as usize, span.end as usize);
@@ -397,6 +402,22 @@ mod tests {
         assert_eq!(
             run("items.map((i) => i + count)", Mode::Value),
             "__props.items.map((i) => i + count.value)"
+        );
+    }
+
+    #[test]
+    fn types_are_left_as_written() {
+        assert_eq!(
+            run("add(id as CommandId)", Mode::Value),
+            "add(__props.id as CommandId)"
+        );
+        assert_eq!(
+            run("(todo as Item<Row>).title", Mode::Value),
+            "(todo() as Item<Row>).title"
+        );
+        assert_eq!(
+            run("store.run(count satisfies Ids.One)", Mode::Handler),
+            "() => { store.run(count.value satisfies Ids.One)\n}"
         );
     }
 
